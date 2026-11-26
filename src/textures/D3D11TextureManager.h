@@ -42,11 +42,14 @@ public:
         TextureCacheTimePoint now = TextureCacheClock::now());
     void pruneExpired(TextureCacheTimePoint now = TextureCacheClock::now());
     void clear() noexcept;
+    void setMaxThumbnailSize(std::size_t maxThumbnailSize) noexcept;
+    [[nodiscard]] std::size_t maxThumbnailSize() const noexcept;
     [[nodiscard]] std::size_t size() const noexcept;
 
 private:
     std::shared_ptr<ID3D11Device> m_device;
     TextureManager<D3D11Texture> m_textures;
+    std::size_t m_maxThumbnailSize{192};
 };
 
 }  // namespace stui::textures

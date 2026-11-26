@@ -22,6 +22,8 @@
 #include "SKSEMenuFramework.h"
 #include "native/LocalizedImGui.h"
 #include "runtime/LanguageSetting.h"
+#include "runtime/ThumbnailTierPolicy.h"
+#include "runtime/ThumbnailTierSetting.h"
 
 namespace stui::native {
 using localization::tr;
@@ -34,6 +36,58 @@ std::string translatedFormat(const char* source, Args&&... args) {
 
 namespace {
 runtime::MenuSide g_renderMenuSide = runtime::MenuSide::left;
+bool g_clearDiskCacheAfterTierChange = false;
+
+struct ThumbnailTierApplyResult {
+    std::uint32_t tier{192};
+    std::uint32_t diskLimitMiB{256};
+    bool tierChanged{false};
+};
+
+ThumbnailTierApplyResult resolveAndApplyThumbnailTier(
+    NativeThumbnailRuntime& thumbnails,
+    runtime::ThumbnailCacheSetting* cacheSetting,
+    runtime::ThumbnailTierSetting* thumbnailTier,
+    runtime::TattoosPerRowSetting* tattoosPerRow,
+    std::size_t textureCount,
+    float panelWidth,
+    float panelHeight,
+    bool scheduleClearOnTierChange) {
+    const auto contentWidth = runtime::ThumbnailTierPolicy::estimateContentWidth(panelWidth);
+    const auto contentHeight = runtime::ThumbnailTierPolicy::estimateContentHeight(panelHeight);
+    const auto perRow = tattoosPerRow
+        ? tattoosPerRow->count()
+        : runtime::TattoosPerRowSetting::defaultCount;
+    const auto manual = thumbnailTier ? thumbnailTier->manualTier() : std::nullopt;
+    const auto selected = runtime::ThumbnailTierPolicy::resolve(
+        contentWidth, contentHeight, perRow, textureCount, manual);
+    ThumbnailTierApplyResult result{
+        .tier = selected.tier,
+        .diskLimitMiB = selected.diskLimitMiB,
+        .tierChanged = false,
+    };
+    result.tierChanged = thumbnails.applyThumbnailMaxSize(selected.tier);
+    if (cacheSetting &&
+        thumbnails.diskCacheLimitMiB() != selected.diskLimitMiB) {
+        (void)thumbnails.requestDiskCacheLimit(selected.diskLimitMiB,
+            [cacheSetting](std::uint32_t limit) { return cacheSetting->select(limit); });
+    }
+    if (scheduleClearOnTierChange && result.tierChanged) {
+        g_clearDiskCacheAfterTierChange = true;
+    }
+    return result;
+}
+
+void pumpDeferredThumbnailCacheClear(NativeThumbnailRuntime& thumbnails) {
+    if (!g_clearDiskCacheAfterTierChange) return;
+    if (thumbnails.diskCacheLimitState() == ThumbnailCacheClearState::pending ||
+        thumbnails.diskCacheClearState() == ThumbnailCacheClearState::pending ||
+        thumbnails.diskCacheBuildStatus().active) {
+        return;
+    }
+    g_clearDiskCacheAfterTierChange = false;
+    (void)thumbnails.requestDiskCacheClear();
+}
 }
 
 std::string_view loadoutStatusMessage(std::size_t count, bool pending) noexcept {
@@ -2950,7 +3004,8 @@ bool OfficialMenuFrameworkAdapter::renderLauncher(
     runtime::ThumbnailCacheSetting& cacheSetting,
     NativeThumbnailRuntime& thumbnails, NativeCatalogBrowserModel& catalog,
     const std::function<bool()>& clearSavedCameraViews, runtime::LanguageSetting* language,
-    runtime::TattoosPerRowSetting* tattoosPerRow) {
+    runtime::TattoosPerRowSetting* tattoosPerRow,
+    runtime::ThumbnailTierSetting* thumbnailTier) {
     if (language) {
         localization::selectLanguage(language->language());
         static bool languageSaveFailed = false;
@@ -3022,9 +3077,34 @@ bool OfficialMenuFrameworkAdapter::renderLauncher(
         if (tattoosPerRowSaveFailed) {
             ui::TextUnformatted(tr("Could not save the tattoos per row setting."));
         }
-        ui::TextWrapped(
-            "Fewer tattoos per row makes each picture larger. Pictures are still stored at 192 pixels, so very large cards can look soft.");
     }
+    if (thumbnailTier) {
+        static bool thumbnailTierSaveFailed = false;
+        static std::string selectedTierLabel;
+        if (thumbnailTier->automatic()) selectedTierLabel = tr("Automatic");
+        else selectedTierLabel = std::to_string(*thumbnailTier->manualTier());
+        if (ui::BeginCombo("Thumbnail size", selectedTierLabel.c_str())) {
+            const bool automaticSelected = thumbnailTier->automatic();
+            if (ui::Selectable("Automatic", automaticSelected)) {
+                thumbnailTierSaveFailed = !thumbnailTier->selectAutomatic();
+            }
+            if (automaticSelected) ImGuiMCP::SetItemDefaultFocus();
+            for (const auto tier : runtime::ThumbnailTierPolicy::tiers) {
+                const auto label = std::to_string(tier);
+                const bool selected = thumbnailTier->manualTier() == tier;
+                if (ImGuiMCP::Selectable(label.c_str(), selected)) {
+                    thumbnailTierSaveFailed = !thumbnailTier->selectManual(tier);
+                }
+                if (selected) ImGuiMCP::SetItemDefaultFocus();
+            }
+            ImGuiMCP::EndCombo();
+        }
+        if (thumbnailTierSaveFailed) {
+            ui::TextUnformatted(tr("Could not save the thumbnail size setting."));
+        }
+    }
+    ui::TextWrapped(
+        "Thumbnail size follows the game resolution and tattoos per row. Choose Automatic, or pick 192, 256, 384, or 512 pixels. The disk cache limit is set automatically; use Clear Thumbnail Cache to reset.");
     static bool cameraOffsetSaveFailed = false;
     for (const auto side : {runtime::MenuSide::left, runtime::MenuSide::right}) {
         float offset = menuSide.initialCameraOffset(side);
@@ -3062,34 +3142,45 @@ bool OfficialMenuFrameworkAdapter::renderLauncher(
                 : "Unable to clear saved Player views."));
         }
     }
-    auto limitState = thumbnails.diskCacheLimitState();
-    const auto requestLimit = [&thumbnails, &cacheSetting](std::uint32_t limit) {
-        (void)thumbnails.requestDiskCacheLimit(limit, [&cacheSetting](std::uint32_t selected) {
-            return cacheSetting.select(selected);
-        });
-    };
-    const auto appliedLimit = thumbnails.diskCacheLimitMiB();
-    const bool maintenanceBusy = thumbnails.diskCacheBuildStatus().active ||
-        thumbnails.diskCacheClearState() == ThumbnailCacheClearState::pending ||
-        limitState == ThumbnailCacheClearState::pending;
-    ImGuiMCP::BeginDisabled(maintenanceBusy);
-    const auto limitLabel = std::to_string(appliedLimit) + " MiB";
-    if (ui::BeginCombo("Thumbnail disk cache limit", limitLabel.c_str())) {
-        for (const auto limit : runtime::ThumbnailCacheSetting::limitsMiB) {
-            const auto label = std::to_string(limit) + " MiB";
-            if (ImGuiMCP::Selectable(label.c_str(), limit == appliedLimit)) requestLimit(limit);
-            if (limit == appliedLimit) ImGuiMCP::SetItemDefaultFocus();
+    // Keep Build Thumbnail Cache aligned with the size the browser will ask for.
+    // Recompute only when the viewport, per-row count, tier choice, or library size changes.
+    if (const auto* viewport = ImGuiMCP::GetMainViewport()) {
+        const auto panel = calculateFoundationLayout(
+            {viewport->Pos.x, viewport->Pos.y},
+            {viewport->Size.x, viewport->Size.y},
+            menuSide.side());
+        const auto textureCount = catalog.diskCacheBuildPaths().size();
+        const auto perRow = tattoosPerRow
+            ? tattoosPerRow->count()
+            : runtime::TattoosPerRowSetting::defaultCount;
+        const auto manual = thumbnailTier ? thumbnailTier->manualTier() : std::nullopt;
+        static float lastPanelWidth = -1.0F;
+        static float lastPanelHeight = -1.0F;
+        static std::uint32_t lastPerRow = 0;
+        static std::optional<std::uint32_t> lastManual;
+        static std::size_t lastTextureCount = static_cast<std::size_t>(-1);
+        const bool inputsChanged = lastPanelWidth != panel.size.width ||
+            lastPanelHeight != panel.size.height || lastPerRow != perRow ||
+            lastManual != manual || lastTextureCount != textureCount;
+        if (inputsChanged) {
+            lastPanelWidth = panel.size.width;
+            lastPanelHeight = panel.size.height;
+            lastPerRow = perRow;
+            lastManual = manual;
+            lastTextureCount = textureCount;
+            (void)resolveAndApplyThumbnailTier(
+                thumbnails, &cacheSetting, thumbnailTier, tattoosPerRow, textureCount,
+                panel.size.width, panel.size.height, true);
         }
-        ImGuiMCP::EndCombo();
     }
-    if (ui::Button("Reset to default##thumbnailDiskCacheLimit"))
-        requestLimit(runtime::ThumbnailCacheSetting::defaultLimitMiB);
-    ImGuiMCP::EndDisabled();
-    limitState = thumbnails.diskCacheLimitState();
+    pumpDeferredThumbnailCacheClear(thumbnails);
+    auto limitState = thumbnails.diskCacheLimitState();
+    const auto appliedLimit = thumbnails.diskCacheLimitMiB();
+    ui::Text("Thumbnail disk cache limit: %u MiB (automatic)", appliedLimit);
     if (limitState == ThumbnailCacheClearState::pending)
         ui::TextUnformatted(tr("Applying thumbnail disk cache limit..."));
     else if (limitState == ThumbnailCacheClearState::failed)
-        ui::TextUnformatted(tr("Could not apply or save the disk cache limit. Select a limit to retry."));
+        ui::TextUnformatted(tr("Could not apply or save the automatic disk cache limit."));
     static bool cacheBuildUnavailable = false;
     auto buildStatus = thumbnails.diskCacheBuildStatus();
     auto clearState = thumbnails.diskCacheClearState();
@@ -3149,7 +3240,9 @@ void OfficialMenuFrameworkAdapter::renderFoundation(
     runtime::MenuSideSetting* panSettings,
     const std::function<std::optional<BrowserCameraPan>()>& currentPan,
     runtime::ThumbnailBackgroundSetting* backgroundSetting,
-    runtime::TattoosPerRowSetting* tattoosPerRow) {
+    runtime::TattoosPerRowSetting* tattoosPerRow,
+    runtime::ThumbnailTierSetting* thumbnailTier,
+    runtime::ThumbnailCacheSetting* cacheSetting) {
     g_renderMenuSide = side;
     static ThumbnailBackgroundMode sessionBackgroundMode = ThumbnailBackgroundMode::black;
     auto backgroundMode = backgroundSetting
@@ -3305,6 +3398,16 @@ void OfficialMenuFrameworkAdapter::renderFoundation(
         ImGuiMCP::ImGuiWindowFlags_NoCollapse |
             ImGuiMCP::ImGuiWindowFlags_NoScrollbar |
             ImGuiMCP::ImGuiWindowFlags_NoScrollWithMouse);
+
+    // Recompute tier/cache when the browser appears — not every frame.
+    if (ImGuiMCP::IsWindowAppearing()) {
+        const auto textureCount = model.diskCacheBuildPaths().size();
+        (void)resolveAndApplyThumbnailTier(
+            thumbnails, cacheSetting, thumbnailTier, tattoosPerRow, textureCount,
+            layout.size.width, layout.size.height, true);
+    }
+    pumpDeferredThumbnailCacheClear(thumbnails);
+    thumbnails.pumpDiskCacheBuild();
 
     // The actor is fixed for this Browse session. Target selection belongs on Current Slots.
     const bool targetActionsEnabled = actorTargetActionsEnabled(

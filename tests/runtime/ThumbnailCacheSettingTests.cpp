@@ -34,7 +34,10 @@ void settingsValidateAndPreserveOtherKeys() {
     const auto saved = config->read();
     expect(saved && saved->at("hotkey") == 67 && saved->at("menuSide") == "right" &&
         saved->at("favorites") == nlohmann::json({"keep"}), "save preserves other settings");
-    for (const auto invalid : {0U, 127U, 255U, 2048U, 4294967295U}) {
+    expect(setting.select(1536) && setting.limitMiB() == 1536,
+        "extended limit above 1024 should save for manual oversized tiers");
+    expect(setting.select(256), "reset after extended should save");
+    for (const auto invalid : {0U, 127U, 255U, 257U, 2000U, 4294967295U}) {
         expect(!setting.select(invalid) && setting.limitMiB() == 256,
             "invalid selections must preserve applied value");
     }

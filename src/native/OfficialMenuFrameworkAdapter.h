@@ -11,6 +11,7 @@
 #include "runtime/MenuSideSetting.h"
 #include "runtime/ThumbnailCacheSetting.h"
 #include "runtime/ThumbnailBackgroundSetting.h"
+#include "runtime/ThumbnailTierSetting.h"
 #include "runtime/TattoosPerRowSetting.h"
 
 #include <array>
@@ -629,7 +630,8 @@ public:
         NativeThumbnailRuntime& thumbnails, NativeCatalogBrowserModel& catalog,
         const std::function<bool()>& clearSavedCameraViews = {},
         runtime::LanguageSetting* language = nullptr,
-        runtime::TattoosPerRowSetting* tattoosPerRow = nullptr);
+        runtime::TattoosPerRowSetting* tattoosPerRow = nullptr,
+        runtime::ThumbnailTierSetting* thumbnailTier = nullptr);
     static void renderFoundation(
         NativeSlotWorkflowModel& workflow,
         NativeSlotWorkflowRuntime& slotRuntime,
@@ -641,7 +643,9 @@ public:
         runtime::MenuSideSetting* panSettings = nullptr,
         const std::function<std::optional<BrowserCameraPan>()>& currentPan = {},
         runtime::ThumbnailBackgroundSetting* backgroundSetting = nullptr,
-        runtime::TattoosPerRowSetting* tattoosPerRow = nullptr);
+        runtime::TattoosPerRowSetting* tattoosPerRow = nullptr,
+        runtime::ThumbnailTierSetting* thumbnailTier = nullptr,
+        runtime::ThumbnailCacheSetting* cacheSetting = nullptr);
 
 private:
     MenuFrameworkBindings bindings_;

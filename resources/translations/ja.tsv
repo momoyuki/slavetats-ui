@@ -181,7 +181,12 @@ Right	右
 Could not save the browser position.	ブラウザーの位置を保存できませんでした。
 Tattoos per row	1行あたりのタトゥー数
 Could not save the tattoos per row setting.	1行あたりのタトゥー数の設定を保存できませんでした。
-Fewer tattoos per row makes each picture larger. Pictures are still stored at 192 pixels, so very large cards can look soft.	1行あたりの枚数を減らすと各画像が大きくなります。画像は依然として192ピクセルで保存されるため、非常に大きなカードはぼやけて見えることがあります。
+Thumbnail size	サムネイルサイズ
+Automatic	自動
+Could not save the thumbnail size setting.	サムネイルサイズの設定を保存できませんでした。
+Thumbnail size follows the game resolution and tattoos per row. Choose Automatic, or pick 192, 256, 384, or 512 pixels. The disk cache limit is set automatically; use Clear Thumbnail Cache to reset.	サムネイルサイズはゲーム解像度と1行あたりの枚数に追従します。自動を選ぶか、192・256・384・512ピクセルを指定してください。ディスクキャッシュ上限は自動設定されます。リセットにはサムネイルキャッシュの消去を使います。
+Thumbnail disk cache limit: %u MiB (automatic)	サムネイルディスクキャッシュ上限: %u MiB（自動）
+Could not apply or save the automatic disk cache limit.	自動ディスクキャッシュ上限を適用または保存できませんでした。
 Opening frame X offset (Left)	開始時の画面Xオフセット（左）
 Opening frame X offset (Right)	開始時の画面Xオフセット（右）
 Could not save the initial camera position.	初期カメラ位置を保存できませんでした。

@@ -26,6 +26,8 @@ public:
     [[nodiscard]] std::optional<std::uint64_t> revision(const TextureResource& resource) const;
     [[nodiscard]] bool clear();
     [[nodiscard]] bool setMaxBytes(std::uintmax_t maxBytes);
+    void setMaxThumbnailSize(std::size_t maxThumbnailSize) noexcept;
+    [[nodiscard]] std::size_t maxThumbnailSize() const noexcept { return m_maxThumbnailSize; }
     [[nodiscard]] std::uintmax_t bytes() const noexcept { return m_estimatedBytes; }
 
 private:
@@ -40,6 +42,7 @@ private:
     std::uint64_t m_archiveStamp{};
     std::uintmax_t m_maxBytes;
     std::uintmax_t m_estimatedBytes{};
+    std::size_t m_maxThumbnailSize{192};
 };
 
 }  // namespace stui::textures

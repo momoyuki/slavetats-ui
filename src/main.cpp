@@ -23,6 +23,7 @@
 #include "runtime/LanguageSetting.h"
 #include "runtime/MenuSideSetting.h"
 #include "runtime/ThumbnailCacheSetting.h"
+#include "runtime/ThumbnailTierSetting.h"
 #include "runtime/TattoosPerRowSetting.h"
 #include "runtime/ThumbnailBackgroundSetting.h"
 #include "native/BrowserCameraPreferenceStore.h"
@@ -227,6 +228,7 @@ std::unique_ptr<runtime::HotkeyBinding> g_hotkeyBinding;
 std::unique_ptr<runtime::LanguageSetting> g_languageSetting;
 std::unique_ptr<runtime::MenuSideSetting> g_menuSideSetting;
 std::unique_ptr<runtime::ThumbnailCacheSetting> g_thumbnailCacheSetting;
+std::unique_ptr<runtime::ThumbnailTierSetting> g_thumbnailTierSetting;
 std::unique_ptr<runtime::TattoosPerRowSetting> g_tattoosPerRowSetting;
 std::unique_ptr<runtime::ThumbnailBackgroundSetting> g_thumbnailBackgroundSetting;
 std::shared_ptr<native::BrowserCameraPreferenceStore> g_browserCameraPreferences;
@@ -552,6 +554,10 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse) {
     if (!g_thumbnailCacheSetting->load()) {
         logger::warn("SlaveTatsUI: invalid/unavailable thumbnail disk cache setting; using 256 MiB");
     }
+    g_thumbnailTierSetting = std::make_unique<runtime::ThumbnailTierSetting>(g_pluginConfig);
+    if (!g_thumbnailTierSetting->load()) {
+        logger::warn("SlaveTatsUI: invalid/unavailable thumbnail tier setting; using automatic");
+    }
     g_tattoosPerRowSetting = std::make_unique<runtime::TattoosPerRowSetting>(g_pluginConfig);
     if (!g_tattoosPerRowSetting->load()) {
         logger::warn("SlaveTatsUI: invalid/unavailable tattoos per row setting; using 4");
@@ -606,7 +612,9 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse) {
             g_menuSideSetting.get(),
             [] { return g_browserCameraPort.currentPan(); },
             g_thumbnailBackgroundSetting.get(),
-            g_tattoosPerRowSetting.get());
+            g_tattoosPerRowSetting.get(),
+            g_thumbnailTierSetting.get(),
+            g_thumbnailCacheSetting.get());
     }, [] {
         return native::OfficialMenuFrameworkAdapter::renderLauncher(
             *g_hotkeyBinding, *g_menuSideSetting, *g_thumbnailCacheSetting, *g_nativeThumbnailRuntime,
@@ -616,7 +624,8 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse) {
                 });
                 if (!cleared) logger::warn("SlaveTatsUI: failed to clear saved Player browser views");
                 return cleared;
-            }, g_languageSetting.get(), g_tattoosPerRowSetting.get());
+            }, g_languageSetting.get(), g_tattoosPerRowSetting.get(),
+            g_thumbnailTierSetting.get());
     });
     nativeMenu.setOpenGuard([] {
         auto* ui = RE::UI::GetSingleton();

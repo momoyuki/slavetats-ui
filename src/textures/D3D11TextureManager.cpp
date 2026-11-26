@@ -34,8 +34,8 @@ D3D11ManagedTextureResult D3D11TextureManager::getOrLoad(
     return m_textures.getOrLoad(
         texturePath,
         ddsBytes,
-        [device = m_device.get()](std::span<const std::uint8_t> bytes) {
-            auto uploaded = uploadDdsTexture(device, bytes);
+        [device = m_device.get(), maxSize = m_maxThumbnailSize](std::span<const std::uint8_t> bytes) {
+            auto uploaded = uploadDdsTexture(device, bytes, maxSize);
             if (!uploaded) {
                 return std::shared_ptr<D3D11Texture>{};
             }
@@ -52,10 +52,12 @@ std::shared_ptr<D3D11Texture> D3D11TextureManager::find(
 
 D3D11ManagedTextureResult D3D11TextureManager::getOrLoad(const TextureResource& resource,
     std::uint64_t revision, std::span<const std::uint8_t> bytes, TextureCacheTimePoint now) {
-    return m_textures.getOrLoad(resource, revision, bytes, [device = m_device.get()](auto input) {
-        auto uploaded = uploadDdsTexture(device, input);
-        return uploaded ? std::make_shared<D3D11Texture>(std::move(*uploaded)) : std::shared_ptr<D3D11Texture>{};
-    }, now);
+    return m_textures.getOrLoad(resource, revision, bytes,
+        [device = m_device.get(), maxSize = m_maxThumbnailSize](auto input) {
+            auto uploaded = uploadDdsTexture(device, input, maxSize);
+            return uploaded ? std::make_shared<D3D11Texture>(std::move(*uploaded))
+                            : std::shared_ptr<D3D11Texture>{};
+        }, now);
 }
 std::shared_ptr<D3D11Texture> D3D11TextureManager::find(const TextureResource& resource,
     std::uint64_t revision, TextureCacheTimePoint now) {
@@ -67,6 +69,15 @@ void D3D11TextureManager::pruneExpired(TextureCacheTimePoint now) {
 
 void D3D11TextureManager::clear() noexcept {
     m_textures.clear();
+}
+
+void D3D11TextureManager::setMaxThumbnailSize(std::size_t maxThumbnailSize) noexcept {
+    if (maxThumbnailSize == 0) return;
+    m_maxThumbnailSize = maxThumbnailSize;
+}
+
+std::size_t D3D11TextureManager::maxThumbnailSize() const noexcept {
+    return m_maxThumbnailSize;
 }
 
 std::size_t D3D11TextureManager::size() const noexcept {

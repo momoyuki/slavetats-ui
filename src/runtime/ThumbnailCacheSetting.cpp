@@ -27,6 +27,12 @@ bool ThumbnailCacheSetting::load() {
             return true;
         }
     }
+    for (std::uint32_t limit = 1024U + 128U; limit <= maximumExtendedLimitMiB; limit += 128U) {
+        if (value == limit) {
+            m_limitMiB.store(limit);
+            return true;
+        }
+    }
     return false;
 }
 

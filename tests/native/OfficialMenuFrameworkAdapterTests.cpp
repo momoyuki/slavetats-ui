@@ -1759,7 +1759,9 @@ void nullSnapshotModelHasSafeEmptyPageWithoutImGui() {
         stui::runtime::MenuSideSetting*,
         const std::function<std::optional<stui::native::BrowserCameraPan>()>&,
         stui::runtime::ThumbnailBackgroundSetting*,
-        stui::runtime::TattoosPerRowSetting*) =
+        stui::runtime::TattoosPerRowSetting*,
+        stui::runtime::ThumbnailTierSetting*,
+        stui::runtime::ThumbnailCacheSetting*) =
         &stui::native::OfficialMenuFrameworkAdapter::renderFoundation;
     (void)render;
 }

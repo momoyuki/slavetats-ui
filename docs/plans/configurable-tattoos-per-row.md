@@ -309,7 +309,7 @@ Close and reopen the Tattoo Browser after each resolution change. The panel size
 
 ## Phase 2 — thumbnail resolution and cache size
 
-**Status: direction decided on 2026-11-26. Do not implement until the owner says start.** The decisions are in the [Handoff](#handoff-for-the-local-development-machine). This section is the investigation those decisions sit on. Where it still says "recommendation, not a decision", the handoff wins.
+**Status: implemented on `feature/configurable-tattoos-per-row` after the owner said start.** The decisions in the [Handoff](#handoff-for-the-local-development-machine) remain the source of truth. This section is the investigation those decisions sit on. Where it still says "recommendation, not a decision", the handoff wins.
 
 Phase 1 answers "how many cards". Phase 2 answers "how many pixels are stored for each card, and how much disk and GPU memory that costs". They have to be chosen together. A bigger card with a 192-pixel picture looks soft. A sharper picture of every tattoo can miss the disk limit, and scrolling then has to build pictures on the fly. That is the stutter we have to avoid.
 

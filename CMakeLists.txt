@@ -186,6 +186,7 @@ set(sources
     src/runtime/HotkeyBinding.cpp
     src/runtime/ThumbnailBackgroundSetting.cpp
     src/runtime/ThumbnailCacheSetting.cpp
+    src/runtime/ThumbnailTierSetting.cpp
     src/runtime/TattoosPerRowSetting.cpp
     src/runtime/MenuSideSetting.cpp
     src/runtime/PluginConfigFile.cpp
@@ -302,6 +303,21 @@ if(BUILD_TESTING)
     target_include_directories(TattoosPerRowSettingTests PRIVATE src)
     target_link_libraries(TattoosPerRowSettingTests PRIVATE nlohmann_json::nlohmann_json)
     add_test(NAME TattoosPerRowSettingTests COMMAND TattoosPerRowSettingTests)
+
+    add_executable(ThumbnailTierPolicyTests
+        tests/runtime/ThumbnailTierPolicyTests.cpp
+    )
+    target_include_directories(ThumbnailTierPolicyTests PRIVATE src)
+    add_test(NAME ThumbnailTierPolicyTests COMMAND ThumbnailTierPolicyTests)
+
+    add_executable(ThumbnailTierSettingTests
+        src/runtime/ThumbnailTierSetting.cpp
+        src/runtime/PluginConfigFile.cpp
+        tests/runtime/ThumbnailTierSettingTests.cpp
+    )
+    target_include_directories(ThumbnailTierSettingTests PRIVATE src)
+    target_link_libraries(ThumbnailTierSettingTests PRIVATE nlohmann_json::nlohmann_json)
+    add_test(NAME ThumbnailTierSettingTests COMMAND ThumbnailTierSettingTests)
 
     add_executable(MenuSideSettingTests
         src/runtime/MenuSideSetting.cpp
@@ -497,6 +513,7 @@ if(BUILD_TESTING)
         src/runtime/HotkeyBinding.cpp
         src/runtime/ThumbnailBackgroundSetting.cpp
         src/runtime/ThumbnailCacheSetting.cpp
+        src/runtime/ThumbnailTierSetting.cpp
         src/runtime/TattoosPerRowSetting.cpp
         src/runtime/MenuSideSetting.cpp
         src/runtime/PluginConfigFile.cpp

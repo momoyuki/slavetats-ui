@@ -181,7 +181,12 @@ Right	右
 Could not save the browser position.	无法保存浏览器位置。
 Tattoos per row	每行纹身数
 Could not save the tattoos per row setting.	无法保存每行纹身数设置。
-Fewer tattoos per row makes each picture larger. Pictures are still stored at 192 pixels, so very large cards can look soft.	减少每行纹身数量会使每张图片更大。图片仍以192像素存储，因此很大的卡片可能会显得模糊。
+Thumbnail size	缩略图尺寸
+Automatic	自动
+Could not save the thumbnail size setting.	无法保存缩略图尺寸设置。
+Thumbnail size follows the game resolution and tattoos per row. Choose Automatic, or pick 192, 256, 384, or 512 pixels. The disk cache limit is set automatically; use Clear Thumbnail Cache to reset.	缩略图尺寸随游戏分辨率与每行纹身数变化。可选择自动，或指定192、256、384、512像素。磁盘缓存上限自动设定；重置请使用清除缩略图缓存。
+Thumbnail disk cache limit: %u MiB (automatic)	缩略图磁盘缓存上限：%u MiB（自动）
+Could not apply or save the automatic disk cache limit.	无法应用或保存自动磁盘缓存上限。
 Opening frame X offset (Left)	打开框X偏移(左)
 Opening frame X offset (Right)	打开框X偏移(右)
 Could not save the initial camera position.	无法保存初始相机位置。

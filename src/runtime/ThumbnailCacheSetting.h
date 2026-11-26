@@ -13,8 +13,11 @@ class ThumbnailCacheSetting {
 public:
     static constexpr std::uint32_t defaultLimitMiB = 256;
     static constexpr std::array<std::uint32_t, 4> limitsMiB{128, 256, 512, 1024};
+    static constexpr std::uint32_t maximumExtendedLimitMiB = 8192;
+    // Standard choices, plus 128 MiB steps above 1024 when a manual tier needs more disk.
     [[nodiscard]] static constexpr bool valid(std::uint32_t value) noexcept {
-        return value == 128 || value == 256 || value == 512 || value == 1024;
+        if (value == 128 || value == 256 || value == 512 || value == 1024) return true;
+        return value > 1024 && value <= maximumExtendedLimitMiB && (value % 128U) == 0U;
     }
     explicit ThumbnailCacheSetting(std::shared_ptr<PluginConfigFile> config);
     [[nodiscard]] bool load();
