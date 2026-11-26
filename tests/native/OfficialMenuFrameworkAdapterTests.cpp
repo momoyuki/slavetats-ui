@@ -549,13 +549,20 @@ void thumbnailGridGroupsTwoCardsIntoEachRow() {
         "expected third card at the start of row one");
 }
 
-void thumbnailGridSupportsSixCardsPerRow() {
-    expect(stui::native::catalogColumnCount(900.0F) == 6,
-        "expected desktop panel to use six columns");
-    expect(stui::native::catalogColumnCount(300.0F) == 2,
-        "expected narrow panel to retain clickable cards");
-    expect(stui::native::catalogColumnCount(100.0F) == 1,
-        "expected tiny panel to retain one column");
+void thumbnailGridHonorsConfiguredTattoosPerRow() {
+    constexpr float nameLine = 20.0F;
+    constexpr float verticalPadding = 8.0F;
+    const auto four = stui::native::catalogGridMetrics(900.0F, 4, nameLine, verticalPadding);
+    expect(four.columnCount == 4, "expected player count to become column count");
+    expect(four.cardWidth == 225.0F, "expected card width to divide panel by count");
+    expect(four.thumbnailHeight == 225.0F, "expected square thumbnail frame");
+    expect(four.rowHeight == 253.0F, "expected row height from square frame plus name");
+    const auto eight = stui::native::catalogGridMetrics(360.0F, 8, nameLine, verticalPadding);
+    expect(eight.columnCount == 8 && eight.cardWidth == 45.0F,
+        "expected eight columns even on a narrow panel");
+    const auto invalid = stui::native::catalogGridMetrics(0.0F, 4, nameLine, verticalPadding);
+    expect(invalid.columnCount == 1 && invalid.cardWidth == 0.0F,
+        "expected invalid width to avoid divide-by-zero");
     const auto sixth = stui::native::catalogCardGridPosition(5, 6);
     const auto seventh = stui::native::catalogCardGridPosition(6, 6);
     expect(sixth.row == 0 && sixth.column == 5,
@@ -1751,7 +1758,8 @@ void nullSnapshotModelHasSafeEmptyPageWithoutImGui() {
         const std::function<void()>&,
         stui::runtime::MenuSideSetting*,
         const std::function<std::optional<stui::native::BrowserCameraPan>()>&,
-        stui::runtime::ThumbnailBackgroundSetting*) =
+        stui::runtime::ThumbnailBackgroundSetting*,
+        stui::runtime::TattoosPerRowSetting*) =
         &stui::native::OfficialMenuFrameworkAdapter::renderFoundation;
     (void)render;
 }
@@ -1850,7 +1858,7 @@ int main() {
         std::cout << "PASS thumbnail view lookup maps duplicate path variants\n";
         thumbnailGridGroupsTwoCardsIntoEachRow();
         std::cout << "PASS thumbnail grid groups two cards into each row\n";
-        thumbnailGridSupportsSixCardsPerRow();
+        thumbnailGridHonorsConfiguredTattoosPerRow();
         galleryRequestsOnlyNearbyRows();
         browseFooterReservesStableSelectionSpace();
         cameraPointerInputUsesOnlySpaceOutsidePanel();

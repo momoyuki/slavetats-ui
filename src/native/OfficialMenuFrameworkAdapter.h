@@ -11,6 +11,7 @@
 #include "runtime/MenuSideSetting.h"
 #include "runtime/ThumbnailCacheSetting.h"
 #include "runtime/ThumbnailBackgroundSetting.h"
+#include "runtime/TattoosPerRowSetting.h"
 
 #include <array>
 #include <cstddef>
@@ -290,6 +291,19 @@ struct CatalogCardGridPosition {
     std::size_t columnCount) noexcept;
 
 [[nodiscard]] std::size_t catalogColumnCount(float availableWidth) noexcept;
+
+struct CatalogGridMetrics {
+    std::size_t columnCount{};
+    float cardWidth{};
+    float thumbnailHeight{};
+    float rowHeight{};
+};
+
+[[nodiscard]] CatalogGridMetrics catalogGridMetrics(
+    float availableWidth,
+    std::size_t tattoosPerRow,
+    float nameLine,
+    float verticalPadding) noexcept;
 
 struct CatalogVisibleCardRange {
     std::size_t begin{};
@@ -614,7 +628,8 @@ public:
         runtime::ThumbnailCacheSetting& cacheSetting,
         NativeThumbnailRuntime& thumbnails, NativeCatalogBrowserModel& catalog,
         const std::function<bool()>& clearSavedCameraViews = {},
-        runtime::LanguageSetting* language = nullptr);
+        runtime::LanguageSetting* language = nullptr,
+        runtime::TattoosPerRowSetting* tattoosPerRow = nullptr);
     static void renderFoundation(
         NativeSlotWorkflowModel& workflow,
         NativeSlotWorkflowRuntime& slotRuntime,
@@ -625,7 +640,8 @@ public:
         const std::function<void()>& close,
         runtime::MenuSideSetting* panSettings = nullptr,
         const std::function<std::optional<BrowserCameraPan>()>& currentPan = {},
-        runtime::ThumbnailBackgroundSetting* backgroundSetting = nullptr);
+        runtime::ThumbnailBackgroundSetting* backgroundSetting = nullptr,
+        runtime::TattoosPerRowSetting* tattoosPerRow = nullptr);
 
 private:
     MenuFrameworkBindings bindings_;

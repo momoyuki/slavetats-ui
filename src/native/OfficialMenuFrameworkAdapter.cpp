@@ -809,6 +809,28 @@ std::size_t catalogColumnCount(float availableWidth) noexcept {
         std::size_t{1}, std::size_t{6});
 }
 
+CatalogGridMetrics catalogGridMetrics(
+    float availableWidth,
+    std::size_t tattoosPerRow,
+    float nameLine,
+    float verticalPadding) noexcept {
+    if (!std::isfinite(availableWidth) || availableWidth <= 0.0F || tattoosPerRow == 0) {
+        return {
+            .columnCount = 1,
+            .cardWidth = 0.0F,
+            .thumbnailHeight = 0.0F,
+            .rowHeight = std::max(0.0F, nameLine + verticalPadding),
+        };
+    }
+    const float cardWidth = availableWidth / static_cast<float>(tattoosPerRow);
+    return {
+        .columnCount = tattoosPerRow,
+        .cardWidth = cardWidth,
+        .thumbnailHeight = cardWidth,
+        .rowHeight = cardWidth + nameLine + verticalPadding,
+    };
+}
+
 CatalogVisibleCardRange catalogVisibleCardRange(
     float scrollY,
     float viewportHeight,
@@ -2927,7 +2949,8 @@ bool OfficialMenuFrameworkAdapter::renderLauncher(
     runtime::HotkeyBinding& hotkey, runtime::MenuSideSetting& menuSide,
     runtime::ThumbnailCacheSetting& cacheSetting,
     NativeThumbnailRuntime& thumbnails, NativeCatalogBrowserModel& catalog,
-    const std::function<bool()>& clearSavedCameraViews, runtime::LanguageSetting* language) {
+    const std::function<bool()>& clearSavedCameraViews, runtime::LanguageSetting* language,
+    runtime::TattoosPerRowSetting* tattoosPerRow) {
     if (language) {
         localization::selectLanguage(language->language());
         static bool languageSaveFailed = false;
@@ -2984,6 +3007,23 @@ bool OfficialMenuFrameworkAdapter::renderLauncher(
     }
     if (menuSideSaveFailed) {
         ui::TextUnformatted(tr("Could not save the browser position."));
+    }
+    if (tattoosPerRow) {
+        static bool tattoosPerRowSaveFailed = false;
+        int count = static_cast<int>(tattoosPerRow->count());
+        if (ui::SliderInt(
+                "Tattoos per row",
+                &count,
+                static_cast<int>(runtime::TattoosPerRowSetting::minimumCount),
+                static_cast<int>(runtime::TattoosPerRowSetting::maximumCount))) {
+            tattoosPerRowSaveFailed =
+                !tattoosPerRow->select(static_cast<std::uint32_t>(count));
+        }
+        if (tattoosPerRowSaveFailed) {
+            ui::TextUnformatted(tr("Could not save the tattoos per row setting."));
+        }
+        ui::TextWrapped(
+            "Fewer tattoos per row makes each picture larger. Pictures are still stored at 192 pixels, so very large cards can look soft.");
     }
     static bool cameraOffsetSaveFailed = false;
     for (const auto side : {runtime::MenuSide::left, runtime::MenuSide::right}) {
@@ -3108,7 +3148,8 @@ void OfficialMenuFrameworkAdapter::renderFoundation(
     const std::function<void()>& close,
     runtime::MenuSideSetting* panSettings,
     const std::function<std::optional<BrowserCameraPan>()>& currentPan,
-    runtime::ThumbnailBackgroundSetting* backgroundSetting) {
+    runtime::ThumbnailBackgroundSetting* backgroundSetting,
+    runtime::TattoosPerRowSetting* tattoosPerRow) {
     g_renderMenuSide = side;
     static ThumbnailBackgroundMode sessionBackgroundMode = ThumbnailBackgroundMode::black;
     auto backgroundMode = backgroundSetting
@@ -3517,12 +3558,19 @@ void OfficialMenuFrameworkAdapter::renderFoundation(
     const float metadataHeight = ImGuiMCP::GetTextLineHeightWithSpacing() + itemSpacing;
     const float footerHeight = catalogBrowseFooterHeight(
         ImGuiMCP::GetFrameHeightWithSpacing(), slotRuntime.catalogPreviewActive());
-    constexpr float galleryRowHeight = 160.0F;
     const float cellPadding = style ? style->CellPadding.y * 2.0F : 8.0F;
+    const std::size_t tattoosPerRowCount = tattoosPerRow
+        ? static_cast<std::size_t>(tattoosPerRow->count())
+        : static_cast<std::size_t>(runtime::TattoosPerRowSetting::defaultCount);
+    const auto gridMetrics = catalogGridMetrics(
+        ImGuiMCP::GetContentRegionAvail().x,
+        tattoosPerRowCount,
+        metadataHeight,
+        cellPadding);
     const CatalogBrowserGridLayout gridLayout{
         .gridHeight = std::max(0.0F, ImGuiMCP::GetContentRegionAvail().y - footerHeight),
-        .rowHeight = galleryRowHeight,
-        .thumbnailHeight = std::max(1.0F, galleryRowHeight - metadataHeight - cellPadding),
+        .rowHeight = gridMetrics.rowHeight,
+        .thumbnailHeight = std::max(1.0F, gridMetrics.thumbnailHeight),
     };
     if (emptyState != CatalogBrowserEmptyState::none) {
         thumbnails.synchronize(model.snapshot(), std::vector<std::string>{});
@@ -3536,22 +3584,26 @@ void OfficialMenuFrameworkAdapter::renderFoundation(
         }
         ImGuiMCP::EndChild();
     } else {
-        const std::size_t columnCount = catalogColumnCount(ImGuiMCP::GetContentRegionAvail().x);
+        const std::size_t columnCount = gridMetrics.columnCount;
         constexpr auto tableFlags =
             ImGuiMCP::ImGuiTableFlags_SizingStretchSame |
             ImGuiMCP::ImGuiTableFlags_BordersInner |
             ImGuiMCP::ImGuiTableFlags_NoPadOuterX |
             ImGuiMCP::ImGuiTableFlags_NoPadInnerX |
-            ImGuiMCP::ImGuiTableFlags_ScrollY;
+            ImGuiMCP::ImGuiTableFlags_ScrollY |
+            ImGuiMCP::ImGuiTableFlags_NoSavedSettings;
         if (ImGuiMCP::BeginTable(
                 "TattooCards",
                 static_cast<int>(columnCount),
                 tableFlags,
                 {0.0F, gridLayout.gridHeight})) {
             static std::size_t lastScrollRevision{};
-            if (lastScrollRevision != model.scrollRevision()) {
+            static std::size_t lastTattoosPerRow{};
+            if (lastScrollRevision != model.scrollRevision() ||
+                lastTattoosPerRow != columnCount) {
                 ImGuiMCP::SetScrollY(0.0F);
                 lastScrollRevision = model.scrollRevision();
+                lastTattoosPerRow = columnCount;
             }
             const auto visibleRange = catalogVisibleCardRange(
                 ImGuiMCP::GetScrollY(), gridLayout.gridHeight,

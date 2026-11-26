@@ -179,6 +179,9 @@ Browser position	Browser position
 Left	Left
 Right	Right
 Could not save the browser position.	Could not save the browser position.
+Tattoos per row	Tattoos per row
+Could not save the tattoos per row setting.	Could not save the tattoos per row setting.
+Fewer tattoos per row makes each picture larger. Pictures are still stored at 192 pixels, so very large cards can look soft.	Fewer tattoos per row makes each picture larger. Pictures are still stored at 192 pixels, so very large cards can look soft.
 Opening frame X offset (Left)	Opening frame X offset (Left)
 Opening frame X offset (Right)	Opening frame X offset (Right)
 Could not save the initial camera position.	Could not save the initial camera position.

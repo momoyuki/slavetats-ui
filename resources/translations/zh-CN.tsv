@@ -179,6 +179,9 @@ Browser position	浏览器位置
 Left	左
 Right	右
 Could not save the browser position.	无法保存浏览器位置。
+Tattoos per row	每行纹身数
+Could not save the tattoos per row setting.	无法保存每行纹身数设置。
+Fewer tattoos per row makes each picture larger. Pictures are still stored at 192 pixels, so very large cards can look soft.	减少每行纹身数量会使每张图片更大。图片仍以192像素存储，因此很大的卡片可能会显得模糊。
 Opening frame X offset (Left)	打开框X偏移(左)
 Opening frame X offset (Right)	打开框X偏移(右)
 Could not save the initial camera position.	无法保存初始相机位置。
