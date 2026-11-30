@@ -6,7 +6,7 @@ Read this from the top. The decision is to keep talking to both interface v1 and
 
 ## Handoff for the local development machine
 
-No self-hosted worker was connected, so this branch is the handoff. Continue from the draft pull request on branch `cursor/slavetatsng-interface-v2-6892`. The pull request URL is added here after the draft is opened.
+No self-hosted worker was connected, so this branch is the handoff. Continue from draft PR https://github.com/momoyuki/slavetats-ui/pull/28 on branch `cursor/slavetatsng-interface-v2-6892`.
 
 Do not implement yet. The next session should read this file, confirm the decision below, and wait for the owner to say start. When they do, implement on this branch. Do not open a second plan. Do not switch to `feature/configurable-tattoos-per-row`. That branch is a different piece of work.
 
