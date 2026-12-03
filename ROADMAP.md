@@ -29,6 +29,9 @@ The native workflow currently supports:
 - empty, SlaveTats-managed, and external slot states;
 - catalog browse, search, source/section/area filters, and pagination;
 - DDS thumbnails from loose files and BSA archives;
+- configurable Tattoo Browser tattoos-per-row (3–8, default 4) with square cards;
+- automatic / manual thumbnail tier (64–512) and automatic disk-cache sizing
+  (in-game 1080p / 1440p / 4K acceptance still owner-gated);
 - apply and replace with explicit confirmation;
 - remove with synchronization retry behavior;
 - Edit Appearance for diffuse color and visible alpha;
@@ -214,15 +217,20 @@ and camera checks had no problems on 2026-10-18. Acceptance record:
 **Design:** `docs/superpowers/specs/2026-10-15-scrollable-tattoo-grid-design.md`,
 `docs/superpowers/specs/2026-10-15-browser-position-and-camera-design.md`
 
-Improve the Browse screen for visual selection: a six-column gallery on a
-desktop-width panel, vertical scrolling, readable names, and bounded thumbnail
-work for visible rows. Narrow panels use fewer columns. This remains in the
-existing SKSE Menu Framework browser with the Actor visible beside it.
-The catalog gallery now fits each DDS's visible alpha region into its card,
-with padding and a zoom limit; source textures and applied tattoos are unchanged.
-The user accepted 192-pixel cached thumbnails after prebuilding and scrolling
-in game on 2026-10-18. The user reported RAM/VRAM testing passed on
-2026-10-28, without supplying numerical measurements.
+Improve the Browse screen for visual selection: a scrolling gallery on a
+desktop-width panel, readable names, and bounded thumbnail work for visible
+rows. This remains in the existing SKSE Menu Framework browser with the Actor
+visible beside it. The original vNext.5 acceptance used about six columns and
+192-pixel cached thumbnails (in-game pass 2026-10-18; RAM/VRAM report
+2026-10-28 without numerical measurements). The 2026-12 tattoos-per-row follow-up
+supersedes that fixed density: player-chosen 3–8 columns (default 4), square
+cards, and an automatic/manual thumbnail tier with automatic disk-cache sizing.
+See `docs/plans/configurable-tattoos-per-row.md` and the Current gallery
+contract in `docs/superpowers/specs/2026-10-15-scrollable-tattoo-grid-design.md`.
+Code is on `main` via PR #30; in-game acceptance at 1080p / 1440p / 4K remains
+owner-gated. The catalog gallery still fits each DDS's visible alpha region into
+its card, with padding and a zoom limit; source textures and applied tattoos are
+unchanged.
 
 Clicking a tattoo shows an uncommitted preview on the exact Actor Target;
 Undo or Close restores the prior visual state. The actor-scoped transaction
@@ -355,3 +363,11 @@ acceptance continues in a separate chat. See
 User authorized a codebase-wide performance follow-up independently of PR #23.
 See [design](docs/superpowers/specs/2026-11-07-browser-performance-design.md) and
 [plan](docs/superpowers/plans/active/2026-11-07-browser-performance.md). Implementation and automated validation are complete locally; commit/PR approval and in-game acceptance remain pending.
+
+## Approved follow-up — Configurable tattoos per row + thumbnail tier (2026-11-26)
+
+Owner decisions and plan: [configurable-tattoos-per-row](docs/plans/configurable-tattoos-per-row.md).
+Phase 1 (3–8 cards per row, square cards) and Phase 2 (automatic/manual tier,
+automatic disk limit, no cache wipe on per-row change) are implemented on `main`
+via PR #30. Automated tests cover settings and tier policy. Milestone checkbox
+for full completion waits on the owner's in-game pass at 1080p, 1440p, and 4K.
