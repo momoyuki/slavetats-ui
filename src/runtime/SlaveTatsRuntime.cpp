@@ -1021,7 +1021,8 @@ core::RestoreTattooLoadoutResult SlaveTatsRuntime::retryLoadoutSynchronization(
     auto result = runtime::retryTattooLoadoutSynchronization(
         request, *this, m_loadoutRetries);
     if (m_pendingRollback) {
-        // Rollback paused on a v2 queued add; NativeSlotWorkflow keeps polling.
+        // Provisional value is discarded while hasLatentLoadoutRestore; the
+        // retrySynchronization task starts scheduleTattooLoadoutLatentPoll.
         return core::TattooLoadoutRestoreResultValue{
             .actorFormId = request.actorFormId,
             .state = core::TattooLoadoutRestoreState::success,

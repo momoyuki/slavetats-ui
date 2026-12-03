@@ -1011,7 +1011,9 @@ void NativeSlotWorkflowRuntime::scheduleTattooLoadoutActor(
     TattooLoadoutActorTicket ticket) {
     const auto generation = ticket.targetGeneration;
     const auto operation = ticket.operation;
-    const bool mayLatentRestore = operation == TattooLoadoutActorOperation::restore;
+    const bool mayLatentRestore =
+        operation == TattooLoadoutActorOperation::restore ||
+        operation == TattooLoadoutActorOperation::retrySynchronization;
     if (mayLatentRestore) m_inFlight.store(true);
     NativeSlotTask task = [this, ticket = std::move(ticket), mayLatentRestore]() mutable {
         std::optional<InFlightGuard> guard;
@@ -1058,13 +1060,20 @@ void NativeSlotWorkflowRuntime::scheduleTattooLoadoutActor(
                 return;
             }
             case TattooLoadoutActorOperation::retrySynchronization: {
+                core::RestoreTattooLoadoutResult result = std::unexpected(error);
+                if (m_tattooLoadoutRetryOperation && ticket.retryId) {
+                    result = m_tattooLoadoutRetryOperation(
+                        {ticket.actorFormId, *ticket.retryId});
+                }
+                // Retry may start a v2 latent rollback wait; poll like restore.
+                if (m_loadoutHasLatent && m_loadoutHasLatent()) {
+                    scheduleTattooLoadoutLatentPoll(std::move(ticket), 0);
+                    return;
+                }
                 const std::scoped_lock lock(m_tattooLoadoutCompletionMutex);
                 m_tattooLoadoutRestoreCompletions.emplace_back(
-                    ticket.targetGeneration,
-                    m_tattooLoadoutRetryOperation && ticket.retryId ?
-                        m_tattooLoadoutRetryOperation(
-                            {ticket.actorFormId, *ticket.retryId}) :
-                        core::RestoreTattooLoadoutResult(std::unexpected(error)));
+                    ticket.targetGeneration, std::move(result));
+                m_inFlight.store(false);
                 return;
             }
             }
@@ -1082,15 +1091,11 @@ void NativeSlotWorkflowRuntime::scheduleTattooLoadoutActor(
                     std::unexpected(error));
                 break;
             case TattooLoadoutActorOperation::restore:
-                m_tattooLoadoutRestoreCompletions.emplace_back(
-                    ticket.targetGeneration,
-                    std::unexpected(error));
-                m_inFlight.store(false);
-                break;
             case TattooLoadoutActorOperation::retrySynchronization:
                 m_tattooLoadoutRestoreCompletions.emplace_back(
                     ticket.targetGeneration,
                     std::unexpected(error));
+                m_inFlight.store(false);
                 break;
             }
         }
