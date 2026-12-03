@@ -30,7 +30,11 @@ constexpr int kMissingRgbColor = -1;
 class JContainerPoolGuard {
 public:
     explicit JContainerPoolGuard(const char* pool) noexcept : m_pool(pool) {}
-    ~JContainerPoolGuard() { jcmini::JValue::cleanPool(m_pool); }
+    ~JContainerPoolGuard() {
+        if (m_pool) jcmini::JValue::cleanPool(m_pool);
+    }
+
+    void release() noexcept { m_pool = nullptr; }
 
     JContainerPoolGuard(const JContainerPoolGuard&) = delete;
     JContainerPoolGuard& operator=(const JContainerPoolGuard&) = delete;
@@ -102,15 +106,25 @@ public:
             toSlaveTatsInvertedAlpha(alpha));
     }
 
-    ~TattooTemplateAppearanceGuard() {
-        jcmini::JMap::setInt(m_tattoo, "color", m_color);
-        jcmini::JMap::setFlt(m_tattoo, "invertedAlpha", m_invertedAlpha);
-    }
+    ~TattooTemplateAppearanceGuard() { restore(); }
+
+    void release() noexcept { m_tattoo = 0; }
+
+    [[nodiscard]] int tattoo() const noexcept { return m_tattoo; }
+    [[nodiscard]] int originalColor() const noexcept { return m_color; }
+    [[nodiscard]] float originalInvertedAlpha() const noexcept { return m_invertedAlpha; }
 
     TattooTemplateAppearanceGuard(const TattooTemplateAppearanceGuard&) = delete;
     TattooTemplateAppearanceGuard& operator=(const TattooTemplateAppearanceGuard&) = delete;
 
 private:
+    void restore() noexcept {
+        if (!m_tattoo) return;
+        jcmini::JMap::setInt(m_tattoo, "color", m_color);
+        jcmini::JMap::setFlt(m_tattoo, "invertedAlpha", m_invertedAlpha);
+        m_tattoo = 0;
+    }
+
     int m_tattoo;
     int m_color;
     float m_invertedAlpha;
@@ -283,12 +297,45 @@ private:
 
 }  // namespace
 
+void SlaveTatsRuntime::clearLatentApply() noexcept {
+    if (!m_latentApply) return;
+    auto& state = *m_latentApply;
+    if (state.appearanceTattoo) {
+        jcmini::JMap::setInt(state.appearanceTattoo, "color", state.appearanceColor);
+        jcmini::JMap::setFlt(
+            state.appearanceTattoo, "invertedAlpha", state.appearanceInvertedAlpha);
+    }
+    if (state.ownsApplyAvailablePool) {
+        jcmini::JValue::cleanPool(kApplyAvailablePool);
+    }
+    m_latentApply.reset();
+}
+
+void SlaveTatsRuntime::clearPendingLoadoutAdd() noexcept {
+    if (!m_pendingLoadoutAdd) return;
+    auto& pending = *m_pendingLoadoutAdd;
+    if (pending.appearanceTattoo) {
+        jcmini::JMap::setInt(pending.appearanceTattoo, "color", pending.appearanceColor);
+        jcmini::JMap::setFlt(
+            pending.appearanceTattoo, "invertedAlpha", pending.appearanceInvertedAlpha);
+    }
+    if (pending.ownsApplyAvailablePool) {
+        jcmini::JValue::cleanPool(kApplyAvailablePool);
+    }
+    m_pendingLoadoutAdd.reset();
+}
+
+void SlaveTatsRuntime::clearPendingRollback() noexcept {
+    clearPendingLoadoutAdd();
+    m_pendingRollback.reset();
+}
+
 void SlaveTatsRuntime::bindSlaveTats(const slavetats::interface::Addresses* api) noexcept {
     m_api = api;
     m_apiVersion = api ? api->current_version : 0;
     m_adapter = SlaveTatsNgApiAdapter::fromV1(api);
-    m_latentApply.reset();
-    m_pendingLoadoutAdd.reset();
+    clearLatentApply();
+    clearPendingRollback();
     m_loadoutExecution.reset();
 }
 
@@ -296,8 +343,8 @@ void SlaveTatsRuntime::bindSlaveTatsV2(const slavetats::interface_v2::Addresses*
     m_api = nullptr;
     m_apiVersion = api ? api->current_version : 0;
     m_adapter = SlaveTatsNgApiAdapter::fromV2(api);
-    m_latentApply.reset();
-    m_pendingLoadoutAdd.reset();
+    clearLatentApply();
+    clearPendingRollback();
     m_loadoutExecution.reset();
 }
 
@@ -305,8 +352,8 @@ void SlaveTatsRuntime::noteSlaveTatsVersionMismatch(std::uint32_t version) noexc
     m_api = nullptr;
     m_adapter = {};
     m_apiVersion = version;
-    m_latentApply.reset();
-    m_pendingLoadoutAdd.reset();
+    clearLatentApply();
+    clearPendingRollback();
     m_loadoutExecution.reset();
 }
 
@@ -537,7 +584,7 @@ core::TattooSlotsResult SlaveTatsRuntime::querySlotsForActor(
 
 core::ApplyTattooResult SlaveTatsRuntime::applyToSlot(const core::ApplyTattooRequest& request) {
     // A new apply must not resume a stale latent wait from catalog Save, timeout, or a prior ticket.
-    m_latentApply.reset();
+    clearLatentApply();
     auto* actor = static_cast<RE::Actor*>(resolveLoadedActor(request.actorFormId));
     if (!actor) {
         return std::unexpected(core::ServiceError{
@@ -573,7 +620,7 @@ core::ApplyTattooResult SlaveTatsRuntime::applyToSlot(const core::ApplyTattooReq
         const int available = jcmini::JValue::addToPool(
             jcmini::JArray::object(),
             kApplyAvailablePool);
-        const JContainerPoolGuard poolGuard(kApplyAvailablePool);
+        JContainerPoolGuard poolGuard(kApplyAvailablePool);
         if (m_adapter.queryAvailable(
                 0,
                 available,
@@ -604,6 +651,13 @@ core::ApplyTattooResult SlaveTatsRuntime::applyToSlot(const core::ApplyTattooReq
         }
 
         SlaveTatsAddOutcome addOutcome;
+        LatentApplyState queuedState{
+            .request = request,
+            .attempts = 0,
+            .area = areaString,
+            .section = request.section,
+            .name = request.name,
+        };
         if (request.appearance) {
             const auto prepared = prepareTattooApplyTemplate(tattooHandle, request, {
                 .copy = [](int source) {
@@ -620,12 +674,21 @@ core::ApplyTattooResult SlaveTatsRuntime::applyToSlot(const core::ApplyTattooReq
             });
             if (!prepared) return std::unexpected(prepared.error());
             addOutcome = m_adapter.addAndGet(actor, *prepared, request.slot);
+            // Prepared copy lives in kApplyAvailablePool; keep it until the queued add lands.
+            queuedState.ownsApplyAvailablePool = true;
         } else {
-            const TattooTemplateAppearanceGuard appearance(
+            TattooTemplateAppearanceGuard appearance(
                 tattooHandle,
                 request.color,
                 request.alpha);
             addOutcome = m_adapter.addAndGet(actor, tattooHandle, request.slot);
+            if (addOutcome.kind == SlaveTatsAddOutcomeKind::queued) {
+                queuedState.appearanceTattoo = appearance.tattoo();
+                queuedState.appearanceColor = appearance.originalColor();
+                queuedState.appearanceInvertedAlpha = appearance.originalInvertedAlpha();
+                queuedState.ownsApplyAvailablePool = true;
+                appearance.release();
+            }
         }
 
         if (addOutcome.kind == SlaveTatsAddOutcomeKind::failed) {
@@ -643,13 +706,9 @@ core::ApplyTattooResult SlaveTatsRuntime::applyToSlot(const core::ApplyTattooReq
 
         if (addOutcome.kind == SlaveTatsAddOutcomeKind::queued) {
             // Do not synchronize yet — v2 skips overlay sync while an add is queued.
-            m_latentApply = LatentApplyState{
-                .request = request,
-                .attempts = 0,
-                .area = areaString,
-                .section = request.section,
-                .name = request.name,
-            };
+            // Keep the pooled template (and any color overrides) until process_frame runs.
+            poolGuard.release();
+            m_latentApply = std::move(queuedState);
             return core::ApplyTattooSuccess{
                 .actorFormId = request.actorFormId,
                 .area = request.area,
@@ -935,7 +994,7 @@ core::TattooLoadoutPlanResult SlaveTatsRuntime::preflight(
 
 core::RestoreTattooLoadoutResult SlaveTatsRuntime::restoreLoadout(
     const core::RestoreTattooLoadoutRequest& request) {
-    m_pendingLoadoutAdd.reset();
+    clearPendingRollback();
     m_loadoutExecution = TattooLoadoutExecution{};
     auto step = beginTattooLoadout(request, *m_loadoutExecution, *this, m_loadoutRetries);
     if (!step) {
@@ -1045,7 +1104,7 @@ std::expected<TattooLoadoutActionProgress, core::ServiceError> SlaveTatsRuntime:
         const auto& desired = *action.after;
         const int available = jcmini::JValue::addToPool(
             jcmini::JArray::object(), kApplyAvailablePool);
-        const JContainerPoolGuard poolGuard(kApplyAvailablePool);
+        JContainerPoolGuard poolGuard(kApplyAvailablePool);
         if (m_adapter.queryAvailable(
                 0, available, 0, RE::BSFixedString(desired.domain.c_str()))) {
             return std::unexpected(core::ServiceError{
@@ -1066,7 +1125,7 @@ std::expected<TattooLoadoutActionProgress, core::ServiceError> SlaveTatsRuntime:
                 core::ServiceErrorCode::tattooNotFound,
                 "Tattoo disappeared after loadout Preflight"});
         }
-        const TattooTemplateAppearanceGuard appearance(
+        TattooTemplateAppearanceGuard appearance(
             templateHandle, desired.color, desired.alpha);
         const auto addOutcome = m_adapter.addAndGet(actor, templateHandle, action.slot);
         if (addOutcome.kind == SlaveTatsAddOutcomeKind::failed) {
@@ -1086,7 +1145,13 @@ std::expected<TattooLoadoutActionProgress, core::ServiceError> SlaveTatsRuntime:
                 .action = action,
                 .area = area,
                 .attempts = 0,
+                .appearanceTattoo = appearance.tattoo(),
+                .appearanceColor = appearance.originalColor(),
+                .appearanceInvertedAlpha = appearance.originalInvertedAlpha(),
+                .ownsApplyAvailablePool = true,
             };
+            appearance.release();
+            poolGuard.release();
             return TattooLoadoutActionProgress::waitForQueuedAdd;
         }
     }
@@ -1104,33 +1169,36 @@ SlaveTatsRuntime::resumePausedAction() {
     auto& pending = *m_pendingLoadoutAdd;
     auto* actor = static_cast<RE::Actor*>(resolveLoadedActor(m_loadoutActorFormId));
     if (!actor) {
-        m_pendingLoadoutAdd.reset();
+        clearPendingLoadoutAdd();
         return std::unexpected(core::ServiceError{
             core::ServiceErrorCode::actorNotFound,
             "Actor not found while waiting for queued loadout add",
             core::MutationSideEffect::mayHaveOccurred,
         });
     }
-    const auto& desired = *pending.action.after;
+    const auto desired = *pending.action.after;
+    const auto slot = pending.action.slot;
     if (const auto handle = matchingSlotHandle(
             actor,
             pending.area.c_str(),
-            pending.action.slot,
+            slot,
             desired.section,
             desired.name)) {
         auto written = writeLoadoutAppearance(actor, *handle, desired);
-        m_pendingLoadoutAdd.reset();
+        clearPendingLoadoutAdd();
         if (!written) return std::unexpected(std::move(written.error()));
         return TattooLoadoutActionProgress::done;
     }
     ++pending.attempts;
     if (pending.attempts >= latentAddMaxAttempts) {
-        m_pendingLoadoutAdd.reset();
+        const auto section = desired.section;
+        const auto name = desired.name;
+        clearPendingLoadoutAdd();
         SKSE::log::warn(
             "SlaveTatsUI: timed out waiting for queued loadout add (section={}, name={}, slot={})",
-            desired.section,
-            desired.name,
-            pending.action.slot);
+            section,
+            name,
+            slot);
         return std::unexpected(core::ServiceError{
             core::ServiceErrorCode::applyFailed,
             "Queued tattoo add did not appear in slot during loadout restore",
@@ -1194,26 +1262,52 @@ core::TattooLoadoutVerification SlaveTatsRuntime::verifyForward(
     return result;
 }
 
-std::expected<void, core::ServiceError> SlaveTatsRuntime::applyRollback(
-    const core::TattooLoadoutRollbackSnapshot& snapshot) {
+std::expected<TattooLoadoutActionProgress, core::ServiceError>
+SlaveTatsRuntime::applyRollback(const core::TattooLoadoutRollbackSnapshot& snapshot) {
+    if (m_pendingRollback &&
+        m_pendingRollback->snapshot.actorFormId == snapshot.actorFormId) {
+        return applyRollbackFrom(
+            snapshot,
+            m_pendingRollback->areaIndex,
+            m_pendingRollback->slotIndex);
+    }
+    m_pendingRollback.reset();
+    return applyRollbackFrom(snapshot, 0, 0);
+}
+
+std::expected<TattooLoadoutActionProgress, core::ServiceError>
+SlaveTatsRuntime::applyRollbackFrom(
+    const core::TattooLoadoutRollbackSnapshot& snapshot,
+    std::size_t areaIndex,
+    std::size_t slotIndex) {
     m_loadoutActorFormId = snapshot.actorFormId;
-    for (const auto& area : snapshot.areas) {
+    for (; areaIndex < snapshot.areas.size(); ++areaIndex, slotIndex = 0) {
+        const auto& area = snapshot.areas[areaIndex];
         auto current = querySlots(snapshot.actorFormId, area.area);
         if (!current) return std::unexpected(std::move(current.error()));
-        for (const auto& target : area.slots) {
-            const auto found = std::ranges::find(
-                current->slots, target.index, &core::TattooSlot::index);
-            if (found != current->slots.end() &&
-                found->occupancy == core::SlotOccupancy::slaveTats) {
-                auto removed = applyAction({
-                    .kind = core::TattooLoadoutActionKind::remove,
-                    .area = area.area,
-                    .slot = target.index,
-                    .before = found->tattoo,
-                });
-                if (!removed) return std::unexpected(std::move(removed.error()));
-            }
-            if (target.occupancy == core::SlotOccupancy::slaveTats && target.tattoo) {
+        for (; slotIndex < area.slots.size(); ++slotIndex) {
+            const auto& target = area.slots[slotIndex];
+            const bool finishingMetadata =
+                m_pendingRollback && m_pendingRollback->finishCurrentSlotMetadata &&
+                m_pendingRollback->areaIndex == areaIndex &&
+                m_pendingRollback->slotIndex == slotIndex;
+
+            if (!finishingMetadata) {
+                const auto found = std::ranges::find(
+                    current->slots, target.index, &core::TattooSlot::index);
+                if (found != current->slots.end() &&
+                    found->occupancy == core::SlotOccupancy::slaveTats) {
+                    auto removed = applyAction({
+                        .kind = core::TattooLoadoutActionKind::remove,
+                        .area = area.area,
+                        .slot = target.index,
+                        .before = found->tattoo,
+                    });
+                    if (!removed) return std::unexpected(std::move(removed.error()));
+                }
+                if (!(target.occupancy == core::SlotOccupancy::slaveTats && target.tattoo)) {
+                    continue;
+                }
                 const auto& tattoo = *target.tattoo;
                 auto added = applyAction({
                     .kind = core::TattooLoadoutActionKind::add,
@@ -1235,75 +1329,88 @@ std::expected<void, core::ServiceError> SlaveTatsRuntime::applyRollback(
                 });
                 if (!added) return std::unexpected(std::move(added.error()));
                 if (*added == TattooLoadoutActionProgress::waitForQueuedAdd) {
-                    // Rollback stays same-task for now; fail rather than leave tattoos half-restored.
-                    m_pendingLoadoutAdd.reset();
-                    return std::unexpected(core::ServiceError{
-                        core::ServiceErrorCode::applyFailed,
-                        "Queued tattoo add did not appear during loadout rollback",
-                        core::MutationSideEffect::mayHaveOccurred,
-                    });
-                }
-
-                auto restoredSlots = querySlots(snapshot.actorFormId, area.area);
-                if (!restoredSlots) {
-                    return std::unexpected(std::move(restoredSlots.error()));
-                }
-                const auto restored = std::ranges::find(
-                    restoredSlots->slots, target.index, &core::TattooSlot::index);
-                if (restored == restoredSlots->slots.end() || !restored->tattoo) {
-                    return std::unexpected(core::ServiceError{
-                        core::ServiceErrorCode::updateFailed,
-                        "Rollback tattoo could not be read after restore",
-                        core::MutationSideEffect::mayHaveOccurred,
-                    });
-                }
-                const auto handle = restored->tattoo->runtimeHandle;
-                bool metadataRestored = false;
-                if (m_appearanceBindings) {
-                    if (m_appearanceBindings->setTattooString &&
-                        m_appearanceBindings->getTattooString &&
-                        m_appearanceBindings->setTattooInt &&
-                        m_appearanceBindings->getTattooInt) {
-                        m_appearanceBindings->setTattooString(
-                            handle, "bump", tattoo.bump.c_str());
-                        m_appearanceBindings->setTattooString(
-                            handle, "glowTexture", tattoo.glowTexture.c_str());
-                        m_appearanceBindings->setTattooInt(
-                            handle, "locked", tattoo.locked ? 1 : 0);
-                        metadataRestored =
-                            m_appearanceBindings->getTattooString(
-                                handle, "bump", tattoo.bump.empty() ? "\x01" : "") ==
-                                tattoo.bump &&
-                            m_appearanceBindings->getTattooString(
-                                handle, "glowTexture",
-                                tattoo.glowTexture.empty() ? "\x01" : "") ==
-                                tattoo.glowTexture &&
-                            m_appearanceBindings->getTattooInt(handle, "locked", -1) ==
-                                (tattoo.locked ? 1 : 0);
+                    if (!m_pendingRollback) {
+                        m_pendingRollback = PendingRollback{
+                            .plan = m_loadoutExecution ? m_loadoutExecution->plan
+                                                       : core::TattooLoadoutPlan{},
+                            .snapshot = snapshot,
+                        };
                     }
-                } else {
-                    jcmini::JMap::setStr(handle, "bump", tattoo.bump.c_str());
-                    jcmini::JMap::setStr(
+                    m_pendingRollback->areaIndex = areaIndex;
+                    m_pendingRollback->slotIndex = slotIndex;
+                    m_pendingRollback->finishCurrentSlotMetadata = true;
+                    m_pendingRollback->snapshot = snapshot;
+                    return TattooLoadoutActionProgress::waitForQueuedAdd;
+                }
+            }
+
+            if (!(target.occupancy == core::SlotOccupancy::slaveTats && target.tattoo)) {
+                continue;
+            }
+            const auto& tattoo = *target.tattoo;
+            auto restoredSlots = querySlots(snapshot.actorFormId, area.area);
+            if (!restoredSlots) {
+                return std::unexpected(std::move(restoredSlots.error()));
+            }
+            const auto restored = std::ranges::find(
+                restoredSlots->slots, target.index, &core::TattooSlot::index);
+            if (restored == restoredSlots->slots.end() || !restored->tattoo) {
+                return std::unexpected(core::ServiceError{
+                    core::ServiceErrorCode::updateFailed,
+                    "Rollback tattoo could not be read after restore",
+                    core::MutationSideEffect::mayHaveOccurred,
+                });
+            }
+            const auto handle = restored->tattoo->runtimeHandle;
+            bool metadataRestored = false;
+            if (m_appearanceBindings) {
+                if (m_appearanceBindings->setTattooString &&
+                    m_appearanceBindings->getTattooString &&
+                    m_appearanceBindings->setTattooInt &&
+                    m_appearanceBindings->getTattooInt) {
+                    m_appearanceBindings->setTattooString(
+                        handle, "bump", tattoo.bump.c_str());
+                    m_appearanceBindings->setTattooString(
                         handle, "glowTexture", tattoo.glowTexture.c_str());
+                    m_appearanceBindings->setTattooInt(
+                        handle, "locked", tattoo.locked ? 1 : 0);
                     metadataRestored =
-                        jcmini::JMap::getStr(handle, "bump",
-                            tattoo.bump.empty() ? "\x01" : "") == tattoo.bump &&
-                        jcmini::JMap::getStr(handle, "glowTexture",
-                            tattoo.glowTexture.empty() ? "\x01" : "") == tattoo.glowTexture &&
-                        jcmini::JMap::setIntAndVerify(
-                            handle, "locked", tattoo.locked ? 1 : 0);
+                        m_appearanceBindings->getTattooString(
+                            handle, "bump", tattoo.bump.empty() ? "\x01" : "") ==
+                            tattoo.bump &&
+                        m_appearanceBindings->getTattooString(
+                            handle, "glowTexture",
+                            tattoo.glowTexture.empty() ? "\x01" : "") ==
+                            tattoo.glowTexture &&
+                        m_appearanceBindings->getTattooInt(handle, "locked", -1) ==
+                            (tattoo.locked ? 1 : 0);
                 }
-                if (!metadataRestored) {
-                    return std::unexpected(core::ServiceError{
-                        core::ServiceErrorCode::updateFailed,
-                        "Rollback tattoo metadata did not verify",
-                        core::MutationSideEffect::mayHaveOccurred,
-                    });
-                }
+            } else {
+                jcmini::JMap::setStr(handle, "bump", tattoo.bump.c_str());
+                jcmini::JMap::setStr(
+                    handle, "glowTexture", tattoo.glowTexture.c_str());
+                metadataRestored =
+                    jcmini::JMap::getStr(handle, "bump",
+                        tattoo.bump.empty() ? "\x01" : "") == tattoo.bump &&
+                    jcmini::JMap::getStr(handle, "glowTexture",
+                        tattoo.glowTexture.empty() ? "\x01" : "") == tattoo.glowTexture &&
+                    jcmini::JMap::setIntAndVerify(
+                        handle, "locked", tattoo.locked ? 1 : 0);
+            }
+            if (!metadataRestored) {
+                return std::unexpected(core::ServiceError{
+                    core::ServiceErrorCode::updateFailed,
+                    "Rollback tattoo metadata did not verify",
+                    core::MutationSideEffect::mayHaveOccurred,
+                });
+            }
+            if (m_pendingRollback) {
+                m_pendingRollback->finishCurrentSlotMetadata = false;
             }
         }
     }
-    return {};
+    m_pendingRollback.reset();
+    return TattooLoadoutActionProgress::done;
 }
 
 core::TattooLoadoutVerification SlaveTatsRuntime::verifyRollback(
@@ -1339,24 +1446,93 @@ bool SlaveTatsRuntime::hasLatentApply() const noexcept {
 }
 
 bool SlaveTatsRuntime::hasLatentLoadoutRestore() const noexcept {
-    return m_loadoutExecution.has_value() && m_loadoutExecution->active;
+    return m_pendingRollback.has_value() ||
+        (m_loadoutExecution.has_value() && m_loadoutExecution->active);
+}
+
+std::optional<core::RestoreTattooLoadoutResult> SlaveTatsRuntime::pollPendingRollback() {
+    if (!m_pendingRollback) return std::nullopt;
+    const auto plan = m_pendingRollback->plan;
+    const auto snapshot = m_pendingRollback->snapshot;
+
+    if (m_pendingLoadoutAdd) {
+        const auto resumed = resumePausedAction();
+        if (!resumed) {
+            clearPendingRollback();
+            return core::TattooLoadoutRestoreResultValue{
+                .actorFormId = plan.actorFormId,
+                .state = core::TattooLoadoutRestoreState::rollbackIncomplete,
+                .affectedSlots = verifyRollback(snapshot).affectedSlots,
+            };
+        }
+        if (*resumed == TattooLoadoutActionProgress::waitForQueuedAdd) {
+            return std::nullopt;
+        }
+    }
+
+    const auto progress = applyRollback(snapshot);
+    if (!progress) {
+        clearPendingRollback();
+        return core::TattooLoadoutRestoreResultValue{
+            .actorFormId = plan.actorFormId,
+            .state = core::TattooLoadoutRestoreState::rollbackIncomplete,
+            .affectedSlots = verifyRollback(snapshot).affectedSlots,
+        };
+    }
+    if (*progress == TattooLoadoutActionProgress::waitForQueuedAdd) {
+        return std::nullopt;
+    }
+
+    if (!synchronize(plan.actorFormId)) {
+        auto pending = core::TattooLoadoutRestoreResultValue{
+            .actorFormId = plan.actorFormId,
+            .state = core::TattooLoadoutRestoreState::rollbackSynchronizationPending,
+        };
+        pending.synchronizationRetryAvailable = true;
+        pending.retryId = m_loadoutRetries.store({
+            .actorFormId = plan.actorFormId,
+            .phase = TattooLoadoutRetryPhase::rollbackSync,
+            .forwardPlan = plan,
+            .rollbackSnapshot = snapshot,
+        });
+        return pending;
+    }
+    auto verification = verifyRollback(snapshot);
+    if (!verification.matches) {
+        return core::TattooLoadoutRestoreResultValue{
+            .actorFormId = plan.actorFormId,
+            .state = core::TattooLoadoutRestoreState::rollbackIncomplete,
+            .affectedSlots = std::move(verification.affectedSlots),
+        };
+    }
+    return core::TattooLoadoutRestoreResultValue{
+        .actorFormId = plan.actorFormId,
+        .state = core::TattooLoadoutRestoreState::rollbackComplete,
+    };
 }
 
 std::optional<core::RestoreTattooLoadoutResult> SlaveTatsRuntime::pollLatentLoadoutRestore() {
+    if (m_pendingRollback) return pollPendingRollback();
     if (!hasLatentLoadoutRestore()) return std::nullopt;
     const auto resumed = resumePausedAction();
     if (!resumed) {
-        auto rolled = rollbackTattooLoadout(
-            m_loadoutExecution->plan, m_loadoutExecution->snapshot, *this, m_loadoutRetries);
+        m_pendingRollback = PendingRollback{
+            .plan = m_loadoutExecution->plan,
+            .snapshot = m_loadoutExecution->snapshot,
+        };
         m_loadoutExecution.reset();
-        return rolled;
+        return pollPendingRollback();
     }
     if (*resumed == TattooLoadoutActionProgress::waitForQueuedAdd) {
         return std::nullopt;
     }
     ++m_loadoutExecution->nextActionIndex;
     auto step = continueTattooLoadout(*m_loadoutExecution, *this, m_loadoutRetries);
-    if (!step) return std::nullopt;
+    if (!step) {
+        // Forward action failure may have started a latent rollback wait.
+        if (m_pendingRollback) return std::nullopt;
+        return std::nullopt;
+    }
     m_loadoutExecution.reset();
     return step;
 }
@@ -1403,7 +1579,7 @@ std::optional<core::ApplyTattooResult> SlaveTatsRuntime::pollLatentApply() {
     auto& state = *m_latentApply;
     auto* actor = static_cast<RE::Actor*>(resolveLoadedActor(state.request.actorFormId));
     if (!actor) {
-        m_latentApply.reset();
+        clearLatentApply();
         finalizeCatalogPreviewAfterLatent(false);
         return std::unexpected(core::ServiceError{
             core::ServiceErrorCode::actorNotFound,
@@ -1413,20 +1589,24 @@ std::optional<core::ApplyTattooResult> SlaveTatsRuntime::pollLatentApply() {
     }
     if (const auto handle = matchingSlotHandle(
             actor, state.area.c_str(), state.request.slot, state.section, state.name)) {
-        m_latentApply.reset();
-        auto finished = finishApplyAfterAdd(state.request, actor, handle);
+        const auto request = state.request;
+        clearLatentApply();
+        auto finished = finishApplyAfterAdd(request, actor, handle);
         finalizeCatalogPreviewAfterLatent(finished.has_value());
         return finished;
     }
     ++state.attempts;
     if (state.attempts >= latentAddMaxAttempts) {
-        m_latentApply.reset();
+        const auto section = state.section;
+        const auto name = state.name;
+        const auto slot = state.request.slot;
+        clearLatentApply();
         finalizeCatalogPreviewAfterLatent(false);
         SKSE::log::warn(
             "SlaveTatsUI: timed out waiting for queued SlaveTatsNG add (section={}, name={}, slot={})",
-            state.section,
-            state.name,
-            state.request.slot);
+            section,
+            name,
+            slot);
         return std::unexpected(core::ServiceError{
             core::ServiceErrorCode::applyFailed,
             "Queued tattoo add did not appear before synchronize",

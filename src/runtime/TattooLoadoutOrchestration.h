@@ -73,13 +73,14 @@ public:
     virtual bool synchronize(std::uint32_t actorFormId) = 0;
     virtual core::TattooLoadoutVerification verifyForward(
         const core::TattooLoadoutPlan& plan) = 0;
-    virtual std::expected<void, core::ServiceError> applyRollback(
+    virtual std::expected<TattooLoadoutActionProgress, core::ServiceError> applyRollback(
         const core::TattooLoadoutRollbackSnapshot& snapshot) = 0;
     virtual core::TattooLoadoutVerification verifyRollback(
         const core::TattooLoadoutRollbackSnapshot& snapshot) = 0;
 };
 
-[[nodiscard]] core::RestoreTattooLoadoutResult rollbackTattooLoadout(
+// nullopt = paused waiting for a queued SlaveTatsNG add during rollback.
+[[nodiscard]] std::optional<core::RestoreTattooLoadoutResult> rollbackTattooLoadout(
     const core::TattooLoadoutPlan& plan,
     const core::TattooLoadoutRollbackSnapshot& snapshot,
     ITattooLoadoutBackend& backend,

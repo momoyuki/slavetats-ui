@@ -90,11 +90,11 @@ public:
         return {.matches = forwardMatches, .affectedSlots = affected};
     }
 
-    std::expected<void, core::ServiceError> applyRollback(
+    std::expected<runtime::TattooLoadoutActionProgress, core::ServiceError> applyRollback(
         const core::TattooLoadoutRollbackSnapshot&) override {
         ++rollbackWrites;
         if (failRollbackWrite) return std::unexpected(error("rollback write failed"));
-        return {};
+        return runtime::TattooLoadoutActionProgress::done;
     }
 
     core::TattooLoadoutVerification verifyRollback(

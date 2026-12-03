@@ -29,13 +29,17 @@ core::ServiceError invalidRetryError() {
 
 }  // namespace
 
-core::RestoreTattooLoadoutResult rollbackTattooLoadout(
+std::optional<core::RestoreTattooLoadoutResult> rollbackTattooLoadout(
     const core::TattooLoadoutPlan& plan,
     const core::TattooLoadoutRollbackSnapshot& snapshot,
     ITattooLoadoutBackend& backend,
     TattooLoadoutRetryRegistry& retries) {
-    if (!backend.applyRollback(snapshot)) {
+    const auto progress = backend.applyRollback(snapshot);
+    if (!progress) {
         return incompleteRollback(plan.actorFormId, backend.verifyRollback(snapshot));
+    }
+    if (*progress == TattooLoadoutActionProgress::waitForQueuedAdd) {
+        return std::nullopt;
     }
     if (!backend.synchronize(plan.actorFormId)) {
         auto pending = result(
@@ -174,9 +178,19 @@ core::RestoreTattooLoadoutResult executeTattooLoadout(
         const auto resumed = backend.resumePausedAction();
         if (!resumed) {
             execution.active = false;
-            return rollbackTattooLoadout(execution.plan, execution.snapshot, backend, retries);
+            auto rolled = rollbackTattooLoadout(
+                execution.plan, execution.snapshot, backend, retries);
+            if (!rolled) {
+                return std::unexpected(core::ServiceError{
+                    .code = core::ServiceErrorCode::applyFailed,
+                    .message = "Queued tattoo add did not appear during loadout rollback",
+                    .mutationSideEffect = core::MutationSideEffect::mayHaveOccurred,
+                });
+            }
+            return *rolled;
         }
         if (*resumed == TattooLoadoutActionProgress::waitForQueuedAdd) {
+            // Sync execute cannot wait across frames; callers must use the latent poll path.
             execution.active = false;
             return std::unexpected(core::ServiceError{
                 .code = core::ServiceErrorCode::applyFailed,
@@ -212,8 +226,16 @@ core::RestoreTattooLoadoutResult retryTattooLoadoutSynchronization(
     if (context->phase == TattooLoadoutRetryPhase::forwardSync) {
         const auto verification = backend.verifyForward(context->forwardPlan);
         if (!verification.matches) {
-            return rollbackTattooLoadout(
+            auto rolled = rollbackTattooLoadout(
                 context->forwardPlan, context->rollbackSnapshot, backend, retries);
+            if (!rolled) {
+                return std::unexpected(core::ServiceError{
+                    .code = core::ServiceErrorCode::applyFailed,
+                    .message = "Queued tattoo add did not appear during loadout rollback",
+                    .mutationSideEffect = core::MutationSideEffect::mayHaveOccurred,
+                });
+            }
+            return *rolled;
         }
         return result(request.actorFormId, core::TattooLoadoutRestoreState::success);
     }

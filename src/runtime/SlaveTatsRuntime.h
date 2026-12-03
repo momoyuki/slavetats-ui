@@ -100,12 +100,29 @@ private:
         std::string area;
         std::string section;
         std::string name;
+        // Keep the queued template alive/unreverted until SlaveTatsNG process_frame runs.
+        int appearanceTattoo{};
+        int appearanceColor{};
+        float appearanceInvertedAlpha{};
+        bool ownsApplyAvailablePool{};
     };
 
     struct PendingLoadoutAdd {
         core::TattooLoadoutPlanAction action;
         std::string area;
         int attempts{};
+        int appearanceTattoo{};
+        int appearanceColor{};
+        float appearanceInvertedAlpha{};
+        bool ownsApplyAvailablePool{};
+    };
+
+    struct PendingRollback {
+        core::TattooLoadoutPlan plan;
+        core::TattooLoadoutRollbackSnapshot snapshot;
+        std::size_t areaIndex{};
+        std::size_t slotIndex{};
+        bool finishCurrentSlotMetadata{};
     };
 
     [[nodiscard]] void* resolveLoadedActor(std::uint32_t actorFormId) const;
@@ -123,7 +140,7 @@ private:
     bool synchronize(std::uint32_t actorFormId) override;
     core::TattooLoadoutVerification verifyForward(
         const core::TattooLoadoutPlan& plan) override;
-    std::expected<void, core::ServiceError> applyRollback(
+    std::expected<TattooLoadoutActionProgress, core::ServiceError> applyRollback(
         const core::TattooLoadoutRollbackSnapshot& snapshot) override;
     core::TattooLoadoutVerification verifyRollback(
         const core::TattooLoadoutRollbackSnapshot& snapshot) override;
@@ -142,6 +159,15 @@ private:
         RE::Actor* actor,
         std::int32_t runtimeHandle,
         const core::TattooLoadoutEntry& desired);
+    void clearLatentApply() noexcept;
+    void clearPendingLoadoutAdd() noexcept;
+    void clearPendingRollback() noexcept;
+    [[nodiscard]] std::optional<core::RestoreTattooLoadoutResult> pollPendingRollback();
+    [[nodiscard]] std::expected<TattooLoadoutActionProgress, core::ServiceError>
+        applyRollbackFrom(
+            const core::TattooLoadoutRollbackSnapshot& snapshot,
+            std::size_t areaIndex,
+            std::size_t slotIndex);
 
     SlaveTatsNgApiAdapter m_adapter;
     const slavetats::interface::Addresses* m_api{nullptr};
@@ -151,6 +177,7 @@ private:
     std::optional<SlaveTatsAppearanceBindings> m_appearanceBindings;
     std::optional<LatentApplyState> m_latentApply;
     std::optional<PendingLoadoutAdd> m_pendingLoadoutAdd;
+    std::optional<PendingRollback> m_pendingRollback;
     std::optional<TattooLoadoutExecution> m_loadoutExecution;
     TattooLoadoutRetryRegistry m_loadoutRetries;
     std::uint32_t m_loadoutActorFormId{};
