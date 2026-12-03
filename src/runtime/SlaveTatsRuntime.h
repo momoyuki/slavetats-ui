@@ -4,6 +4,7 @@
 #include "runtime/OverlaySlotConfiguration.h"
 #include "runtime/TattooLoadoutOrchestration.h"
 #include "runtime/CatalogPreviewRuntimeSession.h"
+#include "runtime/SlaveTatsNgApiAdapter.h"
 #include "JContainers/jc_interface.h"
 #include "SlaveTatsNG_Interface.h"
 
@@ -12,6 +13,7 @@
 #include <functional>
 #include <optional>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -33,6 +35,7 @@ struct SlaveTatsAppearanceBindings {
     std::function<std::string(std::int32_t, const char*, const char*)> getTattooString;
     std::function<void(void*, const char*, std::int32_t)> setActorInt;
     std::function<std::int32_t(void*, const char*, std::int32_t)> getActorInt;
+    // Test seam: "synchronize was requested". Not a raw NG signature.
     std::function<bool(void*, bool)> synchronizeTattoos;
 };
 
@@ -40,11 +43,14 @@ class SlaveTatsRuntime final :
     public core::ITattooRuntime,
     private ITattooLoadoutBackend {
 public:
+    static constexpr int latentAddMaxAttempts = 30;
+
     SlaveTatsRuntime() = default;
     explicit SlaveTatsRuntime(SlaveTatsAppearanceBindings appearanceBindings) :
         m_appearanceBindings(std::move(appearanceBindings)) {}
 
     void bindSlaveTats(const slavetats::interface::Addresses* api) noexcept;
+    void bindSlaveTatsV2(const slavetats::interface_v2::Addresses* api) noexcept;
     void noteSlaveTatsVersionMismatch(std::uint32_t version) noexcept;
     [[nodiscard]] bool bindJContainers(const jc::root_interface* root);
     void bindCatalogPreview(CatalogPreviewVisualBindings bindings);
@@ -54,6 +60,10 @@ public:
     [[nodiscard]] bool jContainersReady() const noexcept override;
     [[nodiscard]] std::uint32_t apiVersion() const noexcept;
     [[nodiscard]] const slavetats::interface::Addresses* api() const noexcept;
+    [[nodiscard]] bool hasLatentApply() const noexcept;
+    // nullopt = still waiting; value = finished (success or error).
+    [[nodiscard]] std::optional<core::ApplyTattooResult> pollLatentApply();
+
     core::TattooQueryResult queryAvailable(std::string_view domain) override;
     core::TattooSlotsResult querySlots(std::uint32_t actorFormId, core::TattooArea area) override;
     core::ApplyTattooResult applyToSlot(const core::ApplyTattooRequest& request) override;
@@ -80,6 +90,14 @@ public:
         const core::RetryTattooLoadoutSynchronizationRequest& request) override;
 
 private:
+    struct LatentApplyState {
+        core::ApplyTattooRequest request;
+        int attempts{};
+        std::string area;
+        std::string section;
+        std::string name;
+    };
+
     [[nodiscard]] void* resolveLoadedActor(std::uint32_t actorFormId) const;
     core::TattooSlotsResult querySlotsForActor(
         std::uint32_t actorFormId,
@@ -99,11 +117,31 @@ private:
     core::TattooLoadoutVerification verifyRollback(
         const core::TattooLoadoutRollbackSnapshot& snapshot) override;
 
+    [[nodiscard]] std::optional<std::int32_t> matchingSlotHandle(
+        RE::Actor* actor,
+        const char* area,
+        int slot,
+        std::string_view section,
+        std::string_view name) const;
+    [[nodiscard]] core::ApplyTattooResult finishApplyAfterAdd(
+        const core::ApplyTattooRequest& request,
+        RE::Actor* actor,
+        std::optional<std::int32_t> readyHandle);
+    [[nodiscard]] bool waitForQueuedAddHandle(
+        RE::Actor* actor,
+        const char* area,
+        int slot,
+        std::string_view section,
+        std::string_view name,
+        std::int32_t& handleOut);
+
+    SlaveTatsNgApiAdapter m_adapter;
     const slavetats::interface::Addresses* m_api{nullptr};
     std::uint32_t m_apiVersion{0};
     bool m_jContainersReady{false};
     OverlaySlotConfiguration m_slotConfiguration;
     std::optional<SlaveTatsAppearanceBindings> m_appearanceBindings;
+    std::optional<LatentApplyState> m_latentApply;
     TattooLoadoutRetryRegistry m_loadoutRetries;
     std::uint32_t m_loadoutActorFormId{};
     std::unique_ptr<CatalogPreviewRuntimeSession> m_catalogPreview;

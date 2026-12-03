@@ -15,6 +15,7 @@
 #include "native/NativeThumbnailRuntime.h"
 #include "native/OfficialMenuFrameworkAdapter.h"
 #include "runtime/ApplicationRuntime.h"
+#include "runtime/SlaveTatsNgInterface.h"
 #include "runtime/SkeeCapabilityProbe.h"
 #include "runtime/SkyrimCatalogPreviewBindings.h"
 #include "runtime/AppearancePresetStore.h"
@@ -194,6 +195,16 @@ native::NativeSlotWorkflowRuntime g_nativeSlotWorkflowRuntime(
     [](const core::CatalogPreviewCommitRequest& request) {
         return g_applicationRuntime.service().commitCatalogPreview(request);
     });
+
+namespace {
+struct LatentApplyHookInstaller {
+    LatentApplyHookInstaller() {
+        g_nativeSlotWorkflowRuntime.setApplyLatentHooks(
+            [] { return g_applicationRuntime.runtime().hasLatentApply(); },
+            [] { return g_applicationRuntime.runtime().pollLatentApply(); });
+    }
+} g_latentApplyHookInstaller;
+}
 
 std::unique_ptr<native::NativeThumbnailRuntime> makeUnavailableNativeThumbnailRuntime(
     std::filesystem::path textureRoot = {}) {
@@ -458,20 +469,19 @@ static void onSKSEMessage(SKSE::MessagingInterface::Message* msg) {
 static void onSlaveTatsMessage(SKSE::MessagingInterface::Message* msg) {
     if (msg->type != slavetats::interface::Interface) return;
 
-    // Peek version before the strict check so the UI can surface a named error
-    uint32_t gotVersion = (msg->data && msg->dataLen >= 4)
-        ? *reinterpret_cast<const uint32_t*>(msg->data)
-        : 0u;
-
-    auto* api = slavetats::interface::Addresses::from_void(msg->data);
-    if (!api) {
-        logger::error("SlaveTatsUI: SlaveTatsNG API version mismatch (got v{}, need v{})",
-            gotVersion, static_cast<uint32_t>(slavetats::interface::Addresses::version));
-        // Store peeked version so the UI can display a meaningful error on connect
-        g_applicationRuntime.noteSlaveTatsVersionMismatch(gotVersion);
+    const auto bound = runtime::bindSlaveTatsInterface(msg->data, msg->dataLen);
+    if (bound.kind == runtime::SlaveTatsInterfaceBindKind::v1) {
+        g_applicationRuntime.bindSlaveTats(bound.v1);
         return;
     }
-    g_applicationRuntime.bindSlaveTats(api);
+    if (bound.kind == runtime::SlaveTatsInterfaceBindKind::v2) {
+        g_applicationRuntime.bindSlaveTatsV2(bound.v2);
+        return;
+    }
+    logger::error(
+        "SlaveTatsUI: SlaveTatsNG API version mismatch (got v{}, need v1 or v2)",
+        bound.peekedVersion);
+    g_applicationRuntime.noteSlaveTatsVersionMismatch(bound.peekedVersion);
 }
 
 static void onJContainersMessage(SKSE::MessagingInterface::Message* msg) {

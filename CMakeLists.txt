@@ -100,6 +100,9 @@ set(headers
     include/FLICK/imgui/imgui.h
     include/FLICK/imgui/imconfig.h
     include/SlaveTatsNG_Interface.h
+    include/SlaveTatsNG_InterfaceV2.h
+    src/runtime/SlaveTatsNgInterface.h
+    src/runtime/SlaveTatsNgApiAdapter.h
     include/JContainers/jc_interface.h
     include/JContainers/jcontainers_constants.h
     include/jcontainers_mini.h
@@ -193,6 +196,7 @@ set(sources
     src/runtime/TattooLoadoutStore.cpp
     src/runtime/TattooLoadoutOrchestration.cpp
     src/runtime/UpdateTattooAppearanceOrchestration.cpp
+    src/runtime/SlaveTatsNgApiAdapter.cpp
     src/runtime/SlaveTatsRuntime.cpp
     src/runtime/CatalogPreviewVisualSession.cpp
     src/runtime/CatalogPreviewRuntimeSession.cpp
@@ -574,6 +578,7 @@ if(BUILD_TESTING)
         src/runtime/CatalogPreviewVisualSession.cpp
         src/textures/TextureResolver.cpp
         src/runtime/OverlaySlotConfiguration.cpp
+        src/runtime/SlaveTatsNgApiAdapter.cpp
         src/runtime/SlaveTatsRuntime.cpp
         src/runtime/TattooLoadoutOrchestration.cpp
         src/runtime/UpdateTattooAppearanceOrchestration.cpp
@@ -593,6 +598,7 @@ if(BUILD_TESTING)
         src/textures/TextureResolver.cpp
         src/runtime/ApplicationRuntime.cpp
         src/runtime/OverlaySlotConfiguration.cpp
+        src/runtime/SlaveTatsNgApiAdapter.cpp
         src/runtime/SlaveTatsRuntime.cpp
         src/runtime/TattooLoadoutOrchestration.cpp
         src/runtime/UpdateTattooAppearanceOrchestration.cpp
@@ -602,6 +608,13 @@ if(BUILD_TESTING)
     target_include_directories(ApplicationRuntimeTests PRIVATE src include)
     target_link_libraries(ApplicationRuntimeTests PRIVATE CommonLibSSE::CommonLibSSE)
     add_test(NAME ApplicationRuntimeTests COMMAND ApplicationRuntimeTests)
+
+    add_executable(SlaveTatsNgInterfaceTests
+        tests/runtime/SlaveTatsNgInterfaceTests.cpp
+    )
+    target_include_directories(SlaveTatsNgInterfaceTests PRIVATE src include)
+    target_link_libraries(SlaveTatsNgInterfaceTests PRIVATE CommonLibSSE::CommonLibSSE)
+    add_test(NAME SlaveTatsNgInterfaceTests COMMAND SlaveTatsNgInterfaceTests)
 
     add_executable(JContainersMiniTests
         tests/runtime/JContainersMiniTests.cpp

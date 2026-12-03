@@ -182,6 +182,13 @@ void NativeSlotWorkflowRuntime::invalidateCatalogPreview() noexcept {
     m_model.setCatalogPreviewActive(false);
 }
 
+void NativeSlotWorkflowRuntime::setApplyLatentHooks(
+    std::function<bool()> hasLatent,
+    std::function<std::optional<core::ApplyTattooResult>()> pollLatent) noexcept {
+    m_applyHasLatent = std::move(hasLatent);
+    m_applyPollLatent = std::move(pollLatent);
+}
+
 NativeSlotWorkflowRuntime::NativeSlotWorkflowRuntime(
     NativeSlotWorkflowModel& model,
     NearbyActorRuntimeTag,
@@ -623,8 +630,8 @@ void NativeSlotWorkflowRuntime::scheduleQuery(SlotQueryTicket ticket) {
 
 void NativeSlotWorkflowRuntime::scheduleApply(SlotApplyTicket ticket) {
     const std::uint64_t generation = ticket.generation;
-    NativeSlotTask task = [this, ticket = std::move(ticket)] {
-        InFlightGuard guard(m_inFlight);
+    m_inFlight.store(true);
+    NativeSlotTask task = [this, ticket = std::move(ticket)]() mutable {
         core::ApplyTattooResult result = std::unexpected(operationError(
             core::ServiceErrorCode::applyFailed,
             "Tattoo apply failed."));
@@ -632,7 +639,12 @@ void NativeSlotWorkflowRuntime::scheduleApply(SlotApplyTicket ticket) {
             result = m_apply(ticket.request);
         } catch (...) {
         }
+        if (m_applyHasLatent && m_applyHasLatent()) {
+            scheduleApplyLatentPoll(std::move(ticket), 0);
+            return;
+        }
         m_model.completeApply(ticket.generation, std::move(result));
+        m_inFlight.store(false);
     };
 
     try {
@@ -643,6 +655,54 @@ void NativeSlotWorkflowRuntime::scheduleApply(SlotApplyTicket ticket) {
             std::unexpected(operationError(
                 core::ServiceErrorCode::applyFailed,
                 "Failed to schedule tattoo apply.")));
+        m_inFlight.store(false);
+    }
+}
+
+void NativeSlotWorkflowRuntime::scheduleApplyLatentPoll(
+    SlotApplyTicket ticket, int attempt) {
+    NativeSlotTask task = [this, ticket = std::move(ticket), attempt]() mutable {
+        if (!m_applyPollLatent) {
+            m_model.completeApply(
+                ticket.generation,
+                std::unexpected(operationError(
+                    core::ServiceErrorCode::applyFailed,
+                    "Queued tattoo apply cannot be polled.")));
+            m_inFlight.store(false);
+            return;
+        }
+        std::optional<core::ApplyTattooResult> polled;
+        try {
+            polled = m_applyPollLatent();
+        } catch (...) {
+            polled = std::unexpected(operationError(
+                core::ServiceErrorCode::applyFailed,
+                "Queued tattoo apply poll failed."));
+        }
+        if (!polled) {
+            if (attempt + 1 >= 30) {
+                m_model.completeApply(
+                    ticket.generation,
+                    std::unexpected(operationError(
+                        core::ServiceErrorCode::applyFailed,
+                        "Queued tattoo add did not appear before synchronize")));
+                m_inFlight.store(false);
+                return;
+            }
+            scheduleApplyLatentPoll(std::move(ticket), attempt + 1);
+            return;
+        }
+        m_model.completeApply(ticket.generation, std::move(*polled));
+        m_inFlight.store(false);
+    };
+    try {
+        m_scheduler(std::move(task));
+    } catch (...) {
+        m_model.completeApply(
+            ticket.generation,
+            std::unexpected(operationError(
+                core::ServiceErrorCode::applyFailed,
+                "Failed to schedule queued tattoo apply poll.")));
         m_inFlight.store(false);
     }
 }

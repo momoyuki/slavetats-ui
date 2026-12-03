@@ -130,8 +130,12 @@ public:
     [[nodiscard]] bool closeCatalogPreview(bool closeMenu);
     void retryCatalogPreview();
     void invalidateCatalogPreview() noexcept;
+    void setApplyLatentHooks(
+        std::function<bool()> hasLatent,
+        std::function<std::optional<core::ApplyTattooResult>()> pollLatent) noexcept;
 
 private:
+    void scheduleApplyLatentPoll(SlotApplyTicket ticket, int attempt);
     void scheduleActorTarget(ActorTargetResolutionTicket ticket);
     void scheduleNearbyActorScan(NearbyActorScanTicket ticket);
     void scheduleLoadedActorScan(LoadedActorScanTicket ticket);
@@ -205,6 +209,8 @@ private:
     std::vector<std::pair<std::uint64_t, core::RestoreTattooLoadoutResult>>
         m_tattooLoadoutRestoreCompletions;
     std::atomic_bool m_inFlight{false};
+    std::function<bool()> m_applyHasLatent;
+    std::function<std::optional<core::ApplyTattooResult>()> m_applyPollLatent;
 };
 
 }  // namespace stui::native

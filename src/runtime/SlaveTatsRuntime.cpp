@@ -1,4 +1,5 @@
 #include "runtime/SlaveTatsRuntime.h"
+#include "runtime/SlaveTatsNgApiAdapter.h"
 
 #include "jcontainers_mini.h"
 #include "runtime/SlaveTatsAlpha.h"
@@ -67,13 +68,13 @@ bool sameRollbackTattoo(
 }
 
 std::expected<std::unordered_set<int>, core::ServiceError> queryExternalSlots(
-    const slavetats::interface::Addresses& api,
+    const SlaveTatsNgApiAdapter& api,
     RE::Actor* actor,
     const char* area,
     const char* pool) {
     const int matches = jcmini::JValue::addToPool(jcmini::JArray::object(), pool);
     const JContainerPoolGuard poolGuard(pool);
-    if (api.external_slots(actor, RE::BSFixedString(area), matches)) {
+    if (api.externalSlots(actor, RE::BSFixedString(area), matches)) {
         return std::unexpected(core::ServiceError{
             core::ServiceErrorCode::slotQueryFailed,
             "external_slots failed",
@@ -118,7 +119,7 @@ private:
 class SlaveTatsAppearanceBackend final : public IUpdateTattooAppearanceBackend {
 public:
     SlaveTatsAppearanceBackend(
-        const slavetats::interface::Addresses* api,
+        const SlaveTatsNgApiAdapter* api,
         const SlaveTatsAppearanceBindings* bindings,
         std::function<void*(std::uint32_t)> resolveLoadedActor) noexcept :
         m_api(api), m_bindings(bindings),
@@ -144,7 +145,7 @@ public:
             jcmini::JArray::object(),
             kUpdateAppearancePool);
         const JContainerPoolGuard poolGuard(kUpdateAppearancePool);
-        if (m_api->query_applied_tattoos(
+        if (!m_api || m_api->queryApplied(
                 actor,
                 0,
                 matches,
@@ -271,11 +272,11 @@ public:
             return m_bindings->synchronizeTattoos &&
                 !m_bindings->synchronizeTattoos(actorHandle, false);
         }
-        return !m_api->synchronize_tattoos(static_cast<RE::Actor*>(actorHandle), false);
+        return m_api && !m_api->synchronize(static_cast<RE::Actor*>(actorHandle));
     }
 
 private:
-    const slavetats::interface::Addresses* m_api;
+    const SlaveTatsNgApiAdapter* m_api;
     const SlaveTatsAppearanceBindings* m_bindings;
     std::function<void*(std::uint32_t)> m_resolveLoadedActor;
 };
@@ -285,11 +286,22 @@ private:
 void SlaveTatsRuntime::bindSlaveTats(const slavetats::interface::Addresses* api) noexcept {
     m_api = api;
     m_apiVersion = api ? api->current_version : 0;
+    m_adapter = SlaveTatsNgApiAdapter::fromV1(api);
+    m_latentApply.reset();
+}
+
+void SlaveTatsRuntime::bindSlaveTatsV2(const slavetats::interface_v2::Addresses* api) noexcept {
+    m_api = nullptr;
+    m_apiVersion = api ? api->current_version : 0;
+    m_adapter = SlaveTatsNgApiAdapter::fromV2(api);
+    m_latentApply.reset();
 }
 
 void SlaveTatsRuntime::noteSlaveTatsVersionMismatch(std::uint32_t version) noexcept {
     m_api = nullptr;
+    m_adapter = {};
     m_apiVersion = version;
+    m_latentApply.reset();
 }
 
 bool SlaveTatsRuntime::bindJContainers(const jc::root_interface* root) {
@@ -341,7 +353,7 @@ core::CatalogPreviewCommitResult SlaveTatsRuntime::commitCatalogPreview(
 }
 
 bool SlaveTatsRuntime::apiAvailable() const noexcept {
-    return m_api != nullptr;
+    return m_adapter.ready();
 }
 
 bool SlaveTatsRuntime::jContainersReady() const noexcept {
@@ -376,7 +388,7 @@ core::TattooQueryResult SlaveTatsRuntime::queryAvailable(std::string_view domain
     const JContainerPoolGuard poolGuard(kQueryAvailablePool);
     const std::string domainString(domain);
 
-    if (m_api->query_available_tattoos(
+    if (m_adapter.queryAvailable(
             0, matches, 0, RE::BSFixedString(domainString.c_str()))) {
         return std::unexpected(core::ServiceError{
             core::ServiceErrorCode::queryAvailableFailed,
@@ -445,7 +457,7 @@ core::TattooSlotsResult SlaveTatsRuntime::querySlotsForActor(
     }
 
     const auto externalSlots = queryExternalSlots(
-        *m_api,
+        m_adapter,
         actor,
         areaString,
         kQuerySlotsExternalPool);
@@ -464,7 +476,7 @@ core::TattooSlotsResult SlaveTatsRuntime::querySlotsForActor(
     }
 
     for (int slot = 0; slot < configuredCount; ++slot) {
-        const int tattoo = m_api->get_applied_tattoo_in_slot(
+        const int tattoo = m_adapter.getInSlot(
             actor,
             RE::BSFixedString(areaString),
             slot);
@@ -513,6 +525,10 @@ core::TattooSlotsResult SlaveTatsRuntime::querySlotsForActor(
 }
 
 core::ApplyTattooResult SlaveTatsRuntime::applyToSlot(const core::ApplyTattooRequest& request) {
+    // Synchronization-only retries must not resume a previous latent add wait.
+    if (request.mode == core::ApplyTattooMode::synchronizeOnly) {
+        m_latentApply.reset();
+    }
     auto* actor = static_cast<RE::Actor*>(resolveLoadedActor(request.actorFormId));
     if (!actor) {
         return std::unexpected(core::ServiceError{
@@ -531,7 +547,7 @@ core::ApplyTattooResult SlaveTatsRuntime::applyToSlot(const core::ApplyTattooReq
 
     if (request.mode == core::ApplyTattooMode::applyAndSynchronize) {
         const auto externalSlots = queryExternalSlots(
-            *m_api,
+            m_adapter,
             actor,
             areaString,
             kApplyExternalPool);
@@ -549,7 +565,7 @@ core::ApplyTattooResult SlaveTatsRuntime::applyToSlot(const core::ApplyTattooReq
             jcmini::JArray::object(),
             kApplyAvailablePool);
         const JContainerPoolGuard poolGuard(kApplyAvailablePool);
-        if (m_api->query_available_tattoos(
+        if (m_adapter.queryAvailable(
                 0,
                 available,
                 0,
@@ -578,7 +594,7 @@ core::ApplyTattooResult SlaveTatsRuntime::applyToSlot(const core::ApplyTattooReq
             });
         }
 
-        int applied = 0;
+        SlaveTatsAddOutcome addOutcome;
         if (request.appearance) {
             const auto prepared = prepareTattooApplyTemplate(tattooHandle, request, {
                 .copy = [](int source) {
@@ -594,23 +610,16 @@ core::ApplyTattooResult SlaveTatsRuntime::applyToSlot(const core::ApplyTattooReq
                 },
             });
             if (!prepared) return std::unexpected(prepared.error());
-            applied = m_api->add_and_get_tattoo(
-                actor, *prepared, request.slot, false, false, true);
+            addOutcome = m_adapter.addAndGet(actor, *prepared, request.slot);
         } else {
             const TattooTemplateAppearanceGuard appearance(
                 tattooHandle,
                 request.color,
                 request.alpha);
-            applied = m_api->add_and_get_tattoo(
-                actor,
-                tattooHandle,
-                request.slot,
-                false,
-                false,
-                true);
+            addOutcome = m_adapter.addAndGet(actor, tattooHandle, request.slot);
         }
 
-        if (applied == 0) {
+        if (addOutcome.kind == SlaveTatsAddOutcomeKind::failed) {
             SKSE::log::warn(
                 "SlaveTatsUI: SlaveTatsNG rejected tattoo apply (section={}, name={}, area={}, slot={})",
                 request.section,
@@ -622,26 +631,27 @@ core::ApplyTattooResult SlaveTatsRuntime::applyToSlot(const core::ApplyTattooReq
                 "Failed to apply tattoo to slot",
             });
         }
+
+        if (addOutcome.kind == SlaveTatsAddOutcomeKind::queued) {
+            // Do not synchronize yet — v2 skips overlay sync while an add is queued.
+            m_latentApply = LatentApplyState{
+                .request = request,
+                .attempts = 0,
+                .area = areaString,
+                .section = request.section,
+                .name = request.name,
+            };
+            return core::ApplyTattooSuccess{
+                .actorFormId = request.actorFormId,
+                .area = request.area,
+                .slot = request.slot,
+                .section = request.section,
+                .name = request.name,
+            };
+        }
     }
 
-    jcmini::JFormDB::setInt(actor, ".SlaveTats.updated", 1);
-    if (m_api->synchronize_tattoos(actor, false)) {
-        return std::unexpected(core::ServiceError{
-            core::ServiceErrorCode::synchronizeFailed,
-            "Tattoo applied but synchronization failed",
-            request.mode == core::ApplyTattooMode::applyAndSynchronize
-                ? core::MutationSideEffect::mayHaveOccurred
-                : core::MutationSideEffect::none,
-        });
-    }
-
-    return core::ApplyTattooSuccess{
-        .actorFormId = request.actorFormId,
-        .area = request.area,
-        .slot = request.slot,
-        .section = request.section,
-        .name = request.name,
-    };
+    return finishApplyAfterAdd(request, actor, std::nullopt);
 }
 
 core::RemoveTattooResult SlaveTatsRuntime::removeFromSlot(
@@ -664,7 +674,7 @@ core::RemoveTattooResult SlaveTatsRuntime::removeFromSlot(
 
     if (request.mode == core::RemoveTattooMode::removeAndSynchronize) {
         const auto externalSlots = queryExternalSlots(
-            *m_api,
+            m_adapter,
             actor,
             areaString,
             kRemoveExternalPool);
@@ -678,12 +688,10 @@ core::RemoveTattooResult SlaveTatsRuntime::removeFromSlot(
             });
         }
 
-        if (m_api->remove_tattoo_from_slot(
+        if (m_adapter.removeFromSlot(
                 actor,
                 RE::BSFixedString(areaString),
-                request.slot,
-                false,
-                false)) {
+                request.slot)) {
             return std::unexpected(core::ServiceError{
                 core::ServiceErrorCode::removeFailed,
                 "Failed to remove tattoo from slot",
@@ -692,7 +700,7 @@ core::RemoveTattooResult SlaveTatsRuntime::removeFromSlot(
     }
 
     jcmini::JFormDB::setInt(actor, ".SlaveTats.updated", 1);
-    if (m_api->synchronize_tattoos(actor, false)) {
+    if (m_adapter.synchronize(actor)) {
         return std::unexpected(core::ServiceError{
             core::ServiceErrorCode::synchronizeFailed,
             "Tattoo removed but synchronization failed",
@@ -709,7 +717,7 @@ core::RemoveTattooResult SlaveTatsRuntime::removeFromSlot(
 core::UpdateTattooAppearanceResult SlaveTatsRuntime::updateAppearance(
     const core::UpdateTattooAppearanceRequest& request) {
     SlaveTatsAppearanceBackend backend(
-        m_api,
+        &m_adapter,
         m_appearanceBindings ? &*m_appearanceBindings : nullptr,
         [this](std::uint32_t actorFormId) { return resolveLoadedActor(actorFormId); });
     return updateTattooAppearance(request, backend);
@@ -749,7 +757,7 @@ core::SetTattooLockedResult SlaveTatsRuntime::setTattooLocked(
         }
         appliedHandles = *queried;
     } else {
-        if (!m_api) {
+        if (!m_adapter.ready()) {
             return std::unexpected(core::ServiceError{
                 core::ServiceErrorCode::slaveTatsUnavailable,
                 "SlaveTatsNG not available",
@@ -759,7 +767,7 @@ core::SetTattooLockedResult SlaveTatsRuntime::setTattooLocked(
             jcmini::JArray::object(),
             kSetTattooLockedPool);
         const JContainerPoolGuard poolGuard(kSetTattooLockedPool);
-        if (m_api->query_applied_tattoos(
+        if (m_adapter.queryApplied(
                 static_cast<RE::Actor*>(actorHandle),
                 0,
                 matches,
@@ -961,8 +969,8 @@ std::expected<void, core::ServiceError> SlaveTatsRuntime::applyAction(
 
     if (action.kind == core::TattooLoadoutActionKind::remove ||
         action.kind == core::TattooLoadoutActionKind::replace) {
-        if (m_api->remove_tattoo_from_slot(
-                actor, RE::BSFixedString(area), action.slot, false, false)) {
+        if (m_adapter.removeFromSlot(
+                actor, RE::BSFixedString(area), action.slot)) {
             return std::unexpected(core::ServiceError{
                 core::ServiceErrorCode::removeFailed,
                 "Failed to remove tattoo during loadout restore",
@@ -979,7 +987,7 @@ std::expected<void, core::ServiceError> SlaveTatsRuntime::applyAction(
         const int available = jcmini::JValue::addToPool(
             jcmini::JArray::object(), kApplyAvailablePool);
         const JContainerPoolGuard poolGuard(kApplyAvailablePool);
-        if (m_api->query_available_tattoos(
+        if (m_adapter.queryAvailable(
                 0, available, 0, RE::BSFixedString(desired.domain.c_str()))) {
             return std::unexpected(core::ServiceError{
                 core::ServiceErrorCode::applyFailed,
@@ -1001,12 +1009,21 @@ std::expected<void, core::ServiceError> SlaveTatsRuntime::applyAction(
         }
         const TattooTemplateAppearanceGuard appearance(
             templateHandle, desired.color, desired.alpha);
-        runtimeHandle = m_api->add_and_get_tattoo(
-            actor, templateHandle, action.slot, false, false, true);
-        if (runtimeHandle == 0) {
+        const auto addOutcome = m_adapter.addAndGet(actor, templateHandle, action.slot);
+        if (addOutcome.kind == SlaveTatsAddOutcomeKind::failed) {
             return std::unexpected(core::ServiceError{
                 core::ServiceErrorCode::applyFailed,
                 "Failed to add tattoo during loadout restore",
+                core::MutationSideEffect::mayHaveOccurred,
+            });
+        }
+        if (addOutcome.kind == SlaveTatsAddOutcomeKind::ready) {
+            runtimeHandle = addOutcome.handle;
+        } else if (!waitForQueuedAddHandle(
+                       actor, area, action.slot, desired.section, desired.name, runtimeHandle)) {
+            return std::unexpected(core::ServiceError{
+                core::ServiceErrorCode::applyFailed,
+                "Queued tattoo add did not appear in slot during loadout restore",
                 core::MutationSideEffect::mayHaveOccurred,
             });
         }
@@ -1014,7 +1031,7 @@ std::expected<void, core::ServiceError> SlaveTatsRuntime::applyAction(
 
     if (!action.after) return {};
     SlaveTatsAppearanceBackend appearance(
-        m_api,
+        &m_adapter,
         m_appearanceBindings ? &*m_appearanceBindings : nullptr,
         [this](std::uint32_t actorFormId) { return resolveLoadedActor(actorFormId); });
     auto handles = appearance.queryAppliedTattooHandles(actor);
@@ -1060,7 +1077,7 @@ bool SlaveTatsRuntime::synchronize(const std::uint32_t actorFormId) {
         return !m_appearanceBindings->synchronizeTattoos(actor, false);
     }
     jcmini::JFormDB::setInt(static_cast<RE::Actor*>(actor), ".SlaveTats.updated", 1);
-    return !m_api->synchronize_tattoos(static_cast<RE::Actor*>(actor), false);
+    return !m_adapter.synchronize(static_cast<RE::Actor*>(actor));
 }
 
 core::TattooLoadoutVerification SlaveTatsRuntime::verifyForward(
@@ -1228,6 +1245,97 @@ core::TattooLoadoutVerification SlaveTatsRuntime::verifyRollback(
         }
     }
     return result;
+}
+
+bool SlaveTatsRuntime::hasLatentApply() const noexcept {
+    return m_latentApply.has_value();
+}
+
+std::optional<std::int32_t> SlaveTatsRuntime::matchingSlotHandle(
+    RE::Actor* actor,
+    const char* area,
+    int slot,
+    std::string_view section,
+    std::string_view name) const {
+    if (!actor || !area || !m_adapter.getInSlot) return std::nullopt;
+    const int handle = m_adapter.getInSlot(actor, RE::BSFixedString(area), slot);
+    if (handle == 0) return std::nullopt;
+    if (jcmini::JMap::getStr(handle, "section") != section) return std::nullopt;
+    if (jcmini::JMap::getStr(handle, "name") != name) return std::nullopt;
+    return handle;
+}
+
+bool SlaveTatsRuntime::waitForQueuedAddHandle(
+    RE::Actor* actor,
+    const char* area,
+    int slot,
+    std::string_view section,
+    std::string_view name,
+    std::int32_t& handleOut) {
+    // Same-task poll only. Cross-frame waiting for catalog apply uses pollLatentApply.
+    if (const auto handle = matchingSlotHandle(actor, area, slot, section, name)) {
+        handleOut = *handle;
+        return true;
+    }
+    handleOut = 0;
+    return false;
+}
+
+core::ApplyTattooResult SlaveTatsRuntime::finishApplyAfterAdd(
+    const core::ApplyTattooRequest& request,
+    RE::Actor* actor,
+    std::optional<std::int32_t> /*readyHandle*/) {
+    jcmini::JFormDB::setInt(actor, ".SlaveTats.updated", 1);
+    if (m_adapter.synchronize(actor)) {
+        return std::unexpected(core::ServiceError{
+            core::ServiceErrorCode::synchronizeFailed,
+            "Tattoo applied but synchronization failed",
+            request.mode == core::ApplyTattooMode::applyAndSynchronize
+                ? core::MutationSideEffect::mayHaveOccurred
+                : core::MutationSideEffect::none,
+        });
+    }
+    return core::ApplyTattooSuccess{
+        .actorFormId = request.actorFormId,
+        .area = request.area,
+        .slot = request.slot,
+        .section = request.section,
+        .name = request.name,
+    };
+}
+
+std::optional<core::ApplyTattooResult> SlaveTatsRuntime::pollLatentApply() {
+    if (!m_latentApply) return std::nullopt;
+    auto& state = *m_latentApply;
+    auto* actor = static_cast<RE::Actor*>(resolveLoadedActor(state.request.actorFormId));
+    if (!actor) {
+        m_latentApply.reset();
+        return std::unexpected(core::ServiceError{
+            core::ServiceErrorCode::actorNotFound,
+            "Actor not found while waiting for queued tattoo add",
+            core::MutationSideEffect::mayHaveOccurred,
+        });
+    }
+    if (const auto handle = matchingSlotHandle(
+            actor, state.area.c_str(), state.request.slot, state.section, state.name)) {
+        m_latentApply.reset();
+        return finishApplyAfterAdd(state.request, actor, handle);
+    }
+    ++state.attempts;
+    if (state.attempts >= latentAddMaxAttempts) {
+        m_latentApply.reset();
+        SKSE::log::warn(
+            "SlaveTatsUI: timed out waiting for queued SlaveTatsNG add (section={}, name={}, slot={})",
+            state.section,
+            state.name,
+            state.request.slot);
+        return std::unexpected(core::ServiceError{
+            core::ServiceErrorCode::applyFailed,
+            "Queued tattoo add did not appear before synchronize",
+            core::MutationSideEffect::mayHaveOccurred,
+        });
+    }
+    return std::nullopt;
 }
 
 }  // namespace stui::runtime
