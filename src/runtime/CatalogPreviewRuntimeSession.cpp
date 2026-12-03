@@ -16,10 +16,12 @@ core::ServiceError previewError(core::ServiceErrorCode code, const char* message
 CatalogPreviewRuntimeSession::CatalogPreviewRuntimeSession(
     CatalogPreviewSlotQuery query,
     CatalogPreviewVisualBindings visualBindings,
-    CatalogPreviewApply apply) :
+    CatalogPreviewApply apply,
+    CatalogPreviewDeferFinalize deferFinalize) :
     m_query(std::move(query)),
     m_visualBindings(std::move(visualBindings)),
-    m_apply(std::move(apply)) {}
+    m_apply(std::move(apply)),
+    m_deferFinalize(std::move(deferFinalize)) {}
 
 CatalogPreviewVisualContext CatalogPreviewRuntimeSession::visualContext(
     const core::CatalogPreviewContext& context) noexcept {
@@ -168,11 +170,35 @@ core::CatalogPreviewCommitResult CatalogPreviewRuntimeSession::commit(
             "The previewed Actor material changed before Save"));
     }
     auto result = m_apply(request.apply);
-    if (result || result.error().mutationSideEffect != core::MutationSideEffect::none) {
-        invalidate();
-        if (!result) m_synchronizationRetry = request;
+    if (!result) {
+        if (result.error().mutationSideEffect != core::MutationSideEffect::none) {
+            invalidate();
+            m_synchronizationRetry = request;
+        }
+        return result;
     }
+    // v2 queued adds defer overlay sync; keep retry context until latent poll finishes.
+    if (m_deferFinalize && m_deferFinalize()) {
+        m_synchronizationRetry = request;
+        m_awaitingLatentFinalize = true;
+        return result;
+    }
+    invalidate();
     return result;
+}
+
+void CatalogPreviewRuntimeSession::finalizeAfterLatent(bool success) noexcept {
+    if (!m_awaitingLatentFinalize) return;
+    m_awaitingLatentFinalize = false;
+    if (success) {
+        m_synchronizationRetry.reset();
+        invalidate();
+        return;
+    }
+    // Keep synchronizationRetry for a Save retry after sync-only failure.
+    const auto retry = m_synchronizationRetry;
+    invalidate();
+    m_synchronizationRetry = retry;
 }
 
 void CatalogPreviewRuntimeSession::invalidate() noexcept {
@@ -182,6 +208,7 @@ void CatalogPreviewRuntimeSession::invalidate() noexcept {
     m_originalSlot.reset();
     m_sessionId=0;
     m_synchronizationRetry.reset();
+    m_awaitingLatentFinalize = false;
 }
 
 }  // namespace stui::runtime

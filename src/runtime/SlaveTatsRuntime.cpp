@@ -288,6 +288,8 @@ void SlaveTatsRuntime::bindSlaveTats(const slavetats::interface::Addresses* api)
     m_apiVersion = api ? api->current_version : 0;
     m_adapter = SlaveTatsNgApiAdapter::fromV1(api);
     m_latentApply.reset();
+    m_pendingLoadoutAdd.reset();
+    m_loadoutExecution.reset();
 }
 
 void SlaveTatsRuntime::bindSlaveTatsV2(const slavetats::interface_v2::Addresses* api) noexcept {
@@ -295,6 +297,8 @@ void SlaveTatsRuntime::bindSlaveTatsV2(const slavetats::interface_v2::Addresses*
     m_apiVersion = api ? api->current_version : 0;
     m_adapter = SlaveTatsNgApiAdapter::fromV2(api);
     m_latentApply.reset();
+    m_pendingLoadoutAdd.reset();
+    m_loadoutExecution.reset();
 }
 
 void SlaveTatsRuntime::noteSlaveTatsVersionMismatch(std::uint32_t version) noexcept {
@@ -302,6 +306,8 @@ void SlaveTatsRuntime::noteSlaveTatsVersionMismatch(std::uint32_t version) noexc
     m_adapter = {};
     m_apiVersion = version;
     m_latentApply.reset();
+    m_pendingLoadoutAdd.reset();
+    m_loadoutExecution.reset();
 }
 
 bool SlaveTatsRuntime::bindJContainers(const jc::root_interface* root) {
@@ -317,7 +323,12 @@ void SlaveTatsRuntime::bindCatalogPreview(CatalogPreviewVisualBindings bindings)
         std::move(bindings),
         [this](const core::ApplyTattooRequest& request) {
             return applyToSlot(request);
-        });
+        },
+        [this] { return hasLatentApply(); });
+}
+
+void SlaveTatsRuntime::finalizeCatalogPreviewAfterLatent(bool success) noexcept {
+    if (m_catalogPreview) m_catalogPreview->finalizeAfterLatent(success);
 }
 
 void SlaveTatsRuntime::invalidateCatalogPreview() noexcept {
@@ -525,10 +536,8 @@ core::TattooSlotsResult SlaveTatsRuntime::querySlotsForActor(
 }
 
 core::ApplyTattooResult SlaveTatsRuntime::applyToSlot(const core::ApplyTattooRequest& request) {
-    // Synchronization-only retries must not resume a previous latent add wait.
-    if (request.mode == core::ApplyTattooMode::synchronizeOnly) {
-        m_latentApply.reset();
-    }
+    // A new apply must not resume a stale latent wait from catalog Save, timeout, or a prior ticket.
+    m_latentApply.reset();
     auto* actor = static_cast<RE::Actor*>(resolveLoadedActor(request.actorFormId));
     if (!actor) {
         return std::unexpected(core::ServiceError{
@@ -926,7 +935,18 @@ core::TattooLoadoutPlanResult SlaveTatsRuntime::preflight(
 
 core::RestoreTattooLoadoutResult SlaveTatsRuntime::restoreLoadout(
     const core::RestoreTattooLoadoutRequest& request) {
-    return executeTattooLoadout(request, *this, m_loadoutRetries);
+    m_pendingLoadoutAdd.reset();
+    m_loadoutExecution = TattooLoadoutExecution{};
+    auto step = beginTattooLoadout(request, *m_loadoutExecution, *this, m_loadoutRetries);
+    if (!step) {
+        // Provisional value is discarded by NativeSlotWorkflowRuntime while hasLatentLoadoutRestore.
+        return core::TattooLoadoutRestoreResultValue{
+            .actorFormId = request.actorFormId,
+            .state = core::TattooLoadoutRestoreState::success,
+        };
+    }
+    m_loadoutExecution.reset();
+    return *step;
 }
 
 core::RestoreTattooLoadoutResult SlaveTatsRuntime::retryLoadoutSynchronization(
@@ -953,9 +973,46 @@ SlaveTatsRuntime::captureRollback(const core::TattooLoadoutPlan& plan) {
     return snapshot;
 }
 
-std::expected<void, core::ServiceError> SlaveTatsRuntime::applyAction(
+std::expected<void, core::ServiceError> SlaveTatsRuntime::writeLoadoutAppearance(
+    RE::Actor* actor,
+    std::int32_t runtimeHandle,
+    const core::TattooLoadoutEntry& desired) {
+    SlaveTatsAppearanceBackend appearance(
+        &m_adapter,
+        m_appearanceBindings ? &*m_appearanceBindings : nullptr,
+        [this](std::uint32_t actorFormId) { return resolveLoadedActor(actorFormId); });
+    auto handles = appearance.queryAppliedTattooHandles(actor);
+    if (!handles || std::ranges::find(*handles, runtimeHandle) == handles->end()) {
+        return std::unexpected(core::ServiceError{
+            core::ServiceErrorCode::staleTattooHandle,
+            "Tattoo handle became stale during loadout restore",
+            core::MutationSideEffect::mayHaveOccurred,
+        });
+    }
+    if (!appearance.writeAppearance(runtimeHandle, {
+            .actorFormId = m_loadoutActorFormId,
+            .runtimeHandle = runtimeHandle,
+            .color = desired.color,
+            .alpha = desired.alpha,
+            .glow = desired.glow,
+            .glossiness = desired.glossiness,
+            .specularStrength = desired.specularStrength,
+            .emissiveMult = desired.emissiveMult,
+        })) {
+        return std::unexpected(core::ServiceError{
+            core::ServiceErrorCode::updateFailed,
+            "Failed to verify tattoo appearance during loadout restore",
+            core::MutationSideEffect::mayHaveOccurred,
+        });
+    }
+    return {};
+}
+
+std::expected<TattooLoadoutActionProgress, core::ServiceError> SlaveTatsRuntime::applyAction(
     const core::TattooLoadoutPlanAction& action) {
-    if (action.kind == core::TattooLoadoutActionKind::unchanged) return {};
+    if (action.kind == core::TattooLoadoutActionKind::unchanged) {
+        return TattooLoadoutActionProgress::done;
+    }
     auto* actor = static_cast<RE::Actor*>(resolveLoadedActor(m_loadoutActorFormId));
     const char* area = areaName(action.area);
     if (!actor) {
@@ -977,7 +1034,9 @@ std::expected<void, core::ServiceError> SlaveTatsRuntime::applyAction(
                 core::MutationSideEffect::mayHaveOccurred,
             });
         }
-        if (action.kind == core::TattooLoadoutActionKind::remove) return {};
+        if (action.kind == core::TattooLoadoutActionKind::remove) {
+            return TattooLoadoutActionProgress::done;
+        }
     }
 
     std::int32_t runtimeHandle = action.before ? action.before->runtimeHandle : 0;
@@ -1019,47 +1078,66 @@ std::expected<void, core::ServiceError> SlaveTatsRuntime::applyAction(
         }
         if (addOutcome.kind == SlaveTatsAddOutcomeKind::ready) {
             runtimeHandle = addOutcome.handle;
-        } else if (!waitForQueuedAddHandle(
-                       actor, area, action.slot, desired.section, desired.name, runtimeHandle)) {
-            return std::unexpected(core::ServiceError{
-                core::ServiceErrorCode::applyFailed,
-                "Queued tattoo add did not appear in slot during loadout restore",
-                core::MutationSideEffect::mayHaveOccurred,
-            });
+        } else if (const auto handle = matchingSlotHandle(
+                       actor, area, action.slot, desired.section, desired.name)) {
+            runtimeHandle = *handle;
+        } else {
+            m_pendingLoadoutAdd = PendingLoadoutAdd{
+                .action = action,
+                .area = area,
+                .attempts = 0,
+            };
+            return TattooLoadoutActionProgress::waitForQueuedAdd;
         }
     }
 
-    if (!action.after) return {};
-    SlaveTatsAppearanceBackend appearance(
-        &m_adapter,
-        m_appearanceBindings ? &*m_appearanceBindings : nullptr,
-        [this](std::uint32_t actorFormId) { return resolveLoadedActor(actorFormId); });
-    auto handles = appearance.queryAppliedTattooHandles(actor);
-    if (!handles || std::ranges::find(*handles, runtimeHandle) == handles->end()) {
+    if (!action.after) return TattooLoadoutActionProgress::done;
+    if (auto written = writeLoadoutAppearance(actor, runtimeHandle, *action.after); !written) {
+        return std::unexpected(std::move(written.error()));
+    }
+    return TattooLoadoutActionProgress::done;
+}
+
+std::expected<TattooLoadoutActionProgress, core::ServiceError>
+SlaveTatsRuntime::resumePausedAction() {
+    if (!m_pendingLoadoutAdd) return TattooLoadoutActionProgress::done;
+    auto& pending = *m_pendingLoadoutAdd;
+    auto* actor = static_cast<RE::Actor*>(resolveLoadedActor(m_loadoutActorFormId));
+    if (!actor) {
+        m_pendingLoadoutAdd.reset();
         return std::unexpected(core::ServiceError{
-            core::ServiceErrorCode::staleTattooHandle,
-            "Tattoo handle became stale during loadout restore",
+            core::ServiceErrorCode::actorNotFound,
+            "Actor not found while waiting for queued loadout add",
             core::MutationSideEffect::mayHaveOccurred,
         });
     }
-    const auto& desired = *action.after;
-    if (!appearance.writeAppearance(runtimeHandle, {
-            .actorFormId = m_loadoutActorFormId,
-            .runtimeHandle = runtimeHandle,
-            .color = desired.color,
-            .alpha = desired.alpha,
-            .glow = desired.glow,
-            .glossiness = desired.glossiness,
-            .specularStrength = desired.specularStrength,
-            .emissiveMult = desired.emissiveMult,
-        })) {
+    const auto& desired = *pending.action.after;
+    if (const auto handle = matchingSlotHandle(
+            actor,
+            pending.area.c_str(),
+            pending.action.slot,
+            desired.section,
+            desired.name)) {
+        auto written = writeLoadoutAppearance(actor, *handle, desired);
+        m_pendingLoadoutAdd.reset();
+        if (!written) return std::unexpected(std::move(written.error()));
+        return TattooLoadoutActionProgress::done;
+    }
+    ++pending.attempts;
+    if (pending.attempts >= latentAddMaxAttempts) {
+        m_pendingLoadoutAdd.reset();
+        SKSE::log::warn(
+            "SlaveTatsUI: timed out waiting for queued loadout add (section={}, name={}, slot={})",
+            desired.section,
+            desired.name,
+            pending.action.slot);
         return std::unexpected(core::ServiceError{
-            core::ServiceErrorCode::updateFailed,
-            "Failed to verify tattoo appearance during loadout restore",
+            core::ServiceErrorCode::applyFailed,
+            "Queued tattoo add did not appear in slot during loadout restore",
             core::MutationSideEffect::mayHaveOccurred,
         });
     }
-    return {};
+    return TattooLoadoutActionProgress::waitForQueuedAdd;
 }
 
 bool SlaveTatsRuntime::synchronize(const std::uint32_t actorFormId) {
@@ -1133,7 +1211,7 @@ std::expected<void, core::ServiceError> SlaveTatsRuntime::applyRollback(
                     .slot = target.index,
                     .before = found->tattoo,
                 });
-                if (!removed) return removed;
+                if (!removed) return std::unexpected(std::move(removed.error()));
             }
             if (target.occupancy == core::SlotOccupancy::slaveTats && target.tattoo) {
                 const auto& tattoo = *target.tattoo;
@@ -1155,7 +1233,16 @@ std::expected<void, core::ServiceError> SlaveTatsRuntime::applyRollback(
                         .specularStrength = tattoo.specularStrength,
                     },
                 });
-                if (!added) return added;
+                if (!added) return std::unexpected(std::move(added.error()));
+                if (*added == TattooLoadoutActionProgress::waitForQueuedAdd) {
+                    // Rollback stays same-task for now; fail rather than leave tattoos half-restored.
+                    m_pendingLoadoutAdd.reset();
+                    return std::unexpected(core::ServiceError{
+                        core::ServiceErrorCode::applyFailed,
+                        "Queued tattoo add did not appear during loadout rollback",
+                        core::MutationSideEffect::mayHaveOccurred,
+                    });
+                }
 
                 auto restoredSlots = querySlots(snapshot.actorFormId, area.area);
                 if (!restoredSlots) {
@@ -1251,6 +1338,29 @@ bool SlaveTatsRuntime::hasLatentApply() const noexcept {
     return m_latentApply.has_value();
 }
 
+bool SlaveTatsRuntime::hasLatentLoadoutRestore() const noexcept {
+    return m_loadoutExecution.has_value() && m_loadoutExecution->active;
+}
+
+std::optional<core::RestoreTattooLoadoutResult> SlaveTatsRuntime::pollLatentLoadoutRestore() {
+    if (!hasLatentLoadoutRestore()) return std::nullopt;
+    const auto resumed = resumePausedAction();
+    if (!resumed) {
+        auto rolled = rollbackTattooLoadout(
+            m_loadoutExecution->plan, m_loadoutExecution->snapshot, *this, m_loadoutRetries);
+        m_loadoutExecution.reset();
+        return rolled;
+    }
+    if (*resumed == TattooLoadoutActionProgress::waitForQueuedAdd) {
+        return std::nullopt;
+    }
+    ++m_loadoutExecution->nextActionIndex;
+    auto step = continueTattooLoadout(*m_loadoutExecution, *this, m_loadoutRetries);
+    if (!step) return std::nullopt;
+    m_loadoutExecution.reset();
+    return step;
+}
+
 std::optional<std::int32_t> SlaveTatsRuntime::matchingSlotHandle(
     RE::Actor* actor,
     const char* area,
@@ -1263,22 +1373,6 @@ std::optional<std::int32_t> SlaveTatsRuntime::matchingSlotHandle(
     if (jcmini::JMap::getStr(handle, "section") != section) return std::nullopt;
     if (jcmini::JMap::getStr(handle, "name") != name) return std::nullopt;
     return handle;
-}
-
-bool SlaveTatsRuntime::waitForQueuedAddHandle(
-    RE::Actor* actor,
-    const char* area,
-    int slot,
-    std::string_view section,
-    std::string_view name,
-    std::int32_t& handleOut) {
-    // Same-task poll only. Cross-frame waiting for catalog apply uses pollLatentApply.
-    if (const auto handle = matchingSlotHandle(actor, area, slot, section, name)) {
-        handleOut = *handle;
-        return true;
-    }
-    handleOut = 0;
-    return false;
 }
 
 core::ApplyTattooResult SlaveTatsRuntime::finishApplyAfterAdd(
@@ -1310,6 +1404,7 @@ std::optional<core::ApplyTattooResult> SlaveTatsRuntime::pollLatentApply() {
     auto* actor = static_cast<RE::Actor*>(resolveLoadedActor(state.request.actorFormId));
     if (!actor) {
         m_latentApply.reset();
+        finalizeCatalogPreviewAfterLatent(false);
         return std::unexpected(core::ServiceError{
             core::ServiceErrorCode::actorNotFound,
             "Actor not found while waiting for queued tattoo add",
@@ -1319,11 +1414,14 @@ std::optional<core::ApplyTattooResult> SlaveTatsRuntime::pollLatentApply() {
     if (const auto handle = matchingSlotHandle(
             actor, state.area.c_str(), state.request.slot, state.section, state.name)) {
         m_latentApply.reset();
-        return finishApplyAfterAdd(state.request, actor, handle);
+        auto finished = finishApplyAfterAdd(state.request, actor, handle);
+        finalizeCatalogPreviewAfterLatent(finished.has_value());
+        return finished;
     }
     ++state.attempts;
     if (state.attempts >= latentAddMaxAttempts) {
         m_latentApply.reset();
+        finalizeCatalogPreviewAfterLatent(false);
         SKSE::log::warn(
             "SlaveTatsUI: timed out waiting for queued SlaveTatsNG add (section={}, name={}, slot={})",
             state.section,

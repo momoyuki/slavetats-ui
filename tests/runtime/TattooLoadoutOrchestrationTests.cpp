@@ -68,11 +68,11 @@ public:
         return core::TattooLoadoutRollbackSnapshot{.actorFormId = 0x1234};
     }
 
-    std::expected<void, core::ServiceError> applyAction(
+    std::expected<runtime::TattooLoadoutActionProgress, core::ServiceError> applyAction(
         const core::TattooLoadoutPlanAction&) override {
         const auto index = forwardWrites++;
         if (index == failActionIndex) return std::unexpected(error("write failed"));
-        return {};
+        return runtime::TattooLoadoutActionProgress::done;
     }
 
     bool synchronize(const std::uint32_t actorFormId) override {

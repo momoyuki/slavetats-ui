@@ -63,6 +63,10 @@ public:
     [[nodiscard]] bool hasLatentApply() const noexcept;
     // nullopt = still waiting; value = finished (success or error).
     [[nodiscard]] std::optional<core::ApplyTattooResult> pollLatentApply();
+    [[nodiscard]] bool hasLatentLoadoutRestore() const noexcept;
+    // nullopt = still waiting; value = finished (success or error).
+    [[nodiscard]] std::optional<core::RestoreTattooLoadoutResult> pollLatentLoadoutRestore();
+    void finalizeCatalogPreviewAfterLatent(bool success) noexcept;
 
     core::TattooQueryResult queryAvailable(std::string_view domain) override;
     core::TattooSlotsResult querySlots(std::uint32_t actorFormId, core::TattooArea area) override;
@@ -98,6 +102,12 @@ private:
         std::string name;
     };
 
+    struct PendingLoadoutAdd {
+        core::TattooLoadoutPlanAction action;
+        std::string area;
+        int attempts{};
+    };
+
     [[nodiscard]] void* resolveLoadedActor(std::uint32_t actorFormId) const;
     core::TattooSlotsResult querySlotsForActor(
         std::uint32_t actorFormId,
@@ -107,8 +117,9 @@ private:
         const core::PreviewTattooLoadoutRequest& request) override;
     std::expected<core::TattooLoadoutRollbackSnapshot, core::ServiceError>
         captureRollback(const core::TattooLoadoutPlan& plan) override;
-    std::expected<void, core::ServiceError> applyAction(
+    std::expected<TattooLoadoutActionProgress, core::ServiceError> applyAction(
         const core::TattooLoadoutPlanAction& action) override;
+    std::expected<TattooLoadoutActionProgress, core::ServiceError> resumePausedAction() override;
     bool synchronize(std::uint32_t actorFormId) override;
     core::TattooLoadoutVerification verifyForward(
         const core::TattooLoadoutPlan& plan) override;
@@ -127,13 +138,10 @@ private:
         const core::ApplyTattooRequest& request,
         RE::Actor* actor,
         std::optional<std::int32_t> readyHandle);
-    [[nodiscard]] bool waitForQueuedAddHandle(
+    [[nodiscard]] std::expected<void, core::ServiceError> writeLoadoutAppearance(
         RE::Actor* actor,
-        const char* area,
-        int slot,
-        std::string_view section,
-        std::string_view name,
-        std::int32_t& handleOut);
+        std::int32_t runtimeHandle,
+        const core::TattooLoadoutEntry& desired);
 
     SlaveTatsNgApiAdapter m_adapter;
     const slavetats::interface::Addresses* m_api{nullptr};
@@ -142,6 +150,8 @@ private:
     OverlaySlotConfiguration m_slotConfiguration;
     std::optional<SlaveTatsAppearanceBindings> m_appearanceBindings;
     std::optional<LatentApplyState> m_latentApply;
+    std::optional<PendingLoadoutAdd> m_pendingLoadoutAdd;
+    std::optional<TattooLoadoutExecution> m_loadoutExecution;
     TattooLoadoutRetryRegistry m_loadoutRetries;
     std::uint32_t m_loadoutActorFormId{};
     std::unique_ptr<CatalogPreviewRuntimeSession> m_catalogPreview;

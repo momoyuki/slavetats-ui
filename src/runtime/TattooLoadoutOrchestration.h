@@ -7,6 +7,7 @@
 #include <expected>
 #include <map>
 #include <optional>
+#include <cstddef>
 
 namespace stui::core {
 
@@ -47,6 +48,15 @@ private:
     std::map<core::TattooLoadoutRetryId, TattooLoadoutRetryContext> m_contexts;
 };
 
+enum class TattooLoadoutActionProgress { done, waitForQueuedAdd };
+
+struct TattooLoadoutExecution {
+    core::TattooLoadoutPlan plan;
+    core::TattooLoadoutRollbackSnapshot snapshot;
+    std::size_t nextActionIndex{};
+    bool active{};
+};
+
 class ITattooLoadoutBackend {
 public:
     virtual ~ITattooLoadoutBackend() = default;
@@ -54,8 +64,12 @@ public:
         const core::PreviewTattooLoadoutRequest& request) = 0;
     virtual std::expected<core::TattooLoadoutRollbackSnapshot, core::ServiceError>
         captureRollback(const core::TattooLoadoutPlan& plan) = 0;
-    virtual std::expected<void, core::ServiceError> applyAction(
+    virtual std::expected<TattooLoadoutActionProgress, core::ServiceError> applyAction(
         const core::TattooLoadoutPlanAction& action) = 0;
+    // Completes a previously returned waitForQueuedAdd, or returns wait again.
+    virtual std::expected<TattooLoadoutActionProgress, core::ServiceError> resumePausedAction() {
+        return TattooLoadoutActionProgress::done;
+    }
     virtual bool synchronize(std::uint32_t actorFormId) = 0;
     virtual core::TattooLoadoutVerification verifyForward(
         const core::TattooLoadoutPlan& plan) = 0;
@@ -64,6 +78,24 @@ public:
     virtual core::TattooLoadoutVerification verifyRollback(
         const core::TattooLoadoutRollbackSnapshot& snapshot) = 0;
 };
+
+[[nodiscard]] core::RestoreTattooLoadoutResult rollbackTattooLoadout(
+    const core::TattooLoadoutPlan& plan,
+    const core::TattooLoadoutRollbackSnapshot& snapshot,
+    ITattooLoadoutBackend& backend,
+    TattooLoadoutRetryRegistry& retries);
+
+// nullopt = paused waiting for a queued SlaveTatsNG add (call resume + continue later).
+[[nodiscard]] std::optional<core::RestoreTattooLoadoutResult> beginTattooLoadout(
+    const core::RestoreTattooLoadoutRequest& request,
+    TattooLoadoutExecution& execution,
+    ITattooLoadoutBackend& backend,
+    TattooLoadoutRetryRegistry& retries);
+
+[[nodiscard]] std::optional<core::RestoreTattooLoadoutResult> continueTattooLoadout(
+    TattooLoadoutExecution& execution,
+    ITattooLoadoutBackend& backend,
+    TattooLoadoutRetryRegistry& retries);
 
 [[nodiscard]] core::RestoreTattooLoadoutResult executeTattooLoadout(
     const core::RestoreTattooLoadoutRequest& request,

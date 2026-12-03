@@ -202,6 +202,9 @@ struct LatentApplyHookInstaller {
         g_nativeSlotWorkflowRuntime.setApplyLatentHooks(
             [] { return g_applicationRuntime.runtime().hasLatentApply(); },
             [] { return g_applicationRuntime.runtime().pollLatentApply(); });
+        g_nativeSlotWorkflowRuntime.setLoadoutLatentHooks(
+            [] { return g_applicationRuntime.runtime().hasLatentLoadoutRestore(); },
+            [] { return g_applicationRuntime.runtime().pollLatentLoadoutRestore(); });
     }
 } g_latentApplyHookInstaller;
 }
