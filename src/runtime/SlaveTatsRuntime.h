@@ -145,6 +145,7 @@ private:
     core::TattooLoadoutVerification verifyForward(
         const core::TattooLoadoutPlan& plan) override;
     std::expected<TattooLoadoutActionProgress, core::ServiceError> applyRollback(
+        const core::TattooLoadoutPlan& plan,
         const core::TattooLoadoutRollbackSnapshot& snapshot) override;
     core::TattooLoadoutVerification verifyRollback(
         const core::TattooLoadoutRollbackSnapshot& snapshot) override;
@@ -169,6 +170,7 @@ private:
     [[nodiscard]] std::optional<core::RestoreTattooLoadoutResult> pollPendingRollback();
     [[nodiscard]] std::expected<TattooLoadoutActionProgress, core::ServiceError>
         applyRollbackFrom(
+            const core::TattooLoadoutPlan& plan,
             const core::TattooLoadoutRollbackSnapshot& snapshot,
             std::size_t areaIndex,
             std::size_t slotIndex);

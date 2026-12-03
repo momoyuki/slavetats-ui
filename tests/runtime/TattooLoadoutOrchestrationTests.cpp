@@ -91,6 +91,7 @@ public:
     }
 
     std::expected<runtime::TattooLoadoutActionProgress, core::ServiceError> applyRollback(
+        const core::TattooLoadoutPlan&,
         const core::TattooLoadoutRollbackSnapshot&) override {
         ++rollbackWrites;
         if (failRollbackWrite) return std::unexpected(error("rollback write failed"));

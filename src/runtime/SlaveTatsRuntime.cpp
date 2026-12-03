@@ -1288,20 +1288,25 @@ core::TattooLoadoutVerification SlaveTatsRuntime::verifyForward(
 }
 
 std::expected<TattooLoadoutActionProgress, core::ServiceError>
-SlaveTatsRuntime::applyRollback(const core::TattooLoadoutRollbackSnapshot& snapshot) {
+SlaveTatsRuntime::applyRollback(
+    const core::TattooLoadoutPlan& plan,
+    const core::TattooLoadoutRollbackSnapshot& snapshot) {
     if (m_pendingRollback &&
         m_pendingRollback->snapshot.actorFormId == snapshot.actorFormId) {
+        m_pendingRollback->plan = plan;
         return applyRollbackFrom(
+            plan,
             snapshot,
             m_pendingRollback->areaIndex,
             m_pendingRollback->slotIndex);
     }
     m_pendingRollback.reset();
-    return applyRollbackFrom(snapshot, 0, 0);
+    return applyRollbackFrom(plan, snapshot, 0, 0);
 }
 
 std::expected<TattooLoadoutActionProgress, core::ServiceError>
 SlaveTatsRuntime::applyRollbackFrom(
+    const core::TattooLoadoutPlan& plan,
     const core::TattooLoadoutRollbackSnapshot& snapshot,
     std::size_t areaIndex,
     std::size_t slotIndex) {
@@ -1356,11 +1361,11 @@ SlaveTatsRuntime::applyRollbackFrom(
                 if (*added == TattooLoadoutActionProgress::waitForQueuedAdd) {
                     if (!m_pendingRollback) {
                         m_pendingRollback = PendingRollback{
-                            .plan = m_loadoutExecution ? m_loadoutExecution->plan
-                                                       : core::TattooLoadoutPlan{},
+                            .plan = plan,
                             .snapshot = snapshot,
                         };
                     }
+                    m_pendingRollback->plan = plan;
                     m_pendingRollback->areaIndex = areaIndex;
                     m_pendingRollback->slotIndex = slotIndex;
                     m_pendingRollback->finishCurrentSlotMetadata = true;
@@ -1495,7 +1500,7 @@ std::optional<core::RestoreTattooLoadoutResult> SlaveTatsRuntime::pollPendingRol
         }
     }
 
-    const auto progress = applyRollback(snapshot);
+    const auto progress = applyRollback(plan, snapshot);
     if (!progress) {
         clearPendingRollback();
         return core::TattooLoadoutRestoreResultValue{

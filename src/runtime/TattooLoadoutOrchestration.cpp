@@ -34,7 +34,7 @@ std::optional<core::RestoreTattooLoadoutResult> rollbackTattooLoadout(
     const core::TattooLoadoutRollbackSnapshot& snapshot,
     ITattooLoadoutBackend& backend,
     TattooLoadoutRetryRegistry& retries) {
-    const auto progress = backend.applyRollback(snapshot);
+    const auto progress = backend.applyRollback(plan, snapshot);
     if (!progress) {
         return incompleteRollback(plan.actorFormId, backend.verifyRollback(snapshot));
     }

@@ -76,6 +76,7 @@ public:
     virtual core::TattooLoadoutVerification verifyForward(
         const core::TattooLoadoutPlan& plan) = 0;
     virtual std::expected<TattooLoadoutActionProgress, core::ServiceError> applyRollback(
+        const core::TattooLoadoutPlan& plan,
         const core::TattooLoadoutRollbackSnapshot& snapshot) = 0;
     virtual core::TattooLoadoutVerification verifyRollback(
         const core::TattooLoadoutRollbackSnapshot& snapshot) = 0;
