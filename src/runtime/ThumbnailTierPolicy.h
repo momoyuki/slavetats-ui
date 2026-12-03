@@ -12,9 +12,11 @@ namespace stui::runtime {
 // Pure helpers for Phase 2 thumbnail tier + automatic disk-cache sizing.
 // dpiScale stays 1: match the game backbuffer from ImGui::GetMainViewport()->Size.
 struct ThumbnailTierPolicy {
-    static constexpr std::array<std::uint32_t, 4> tiers{192, 256, 384, 512};
+    static constexpr std::array<std::uint32_t, 8> tiers{
+        64, 128, 192, 256, 320, 384, 448, 512};
     static constexpr std::uint64_t gpuBudgetBytes = 16ull * 1024ull * 1024ull;
     static constexpr std::uint32_t maxAutomaticDiskLimitMiB = 1024;
+    static constexpr std::uint32_t maximumManualDiskLimitMiB = 4096;
     static constexpr std::array<std::uint32_t, 4> diskLimitChoicesMiB{128, 256, 512, 1024};
     static constexpr float defaultNameLine = 20.0F;
     static constexpr float defaultVerticalPadding = 4.0F;
@@ -84,7 +86,8 @@ struct ThumbnailTierPolicy {
         return rowsWithMargin * tattoosPerRow;
     }
 
-    // Smallest existing limit that holds the library, or a rounded extended MiB above 1024.
+    // Smallest existing limit that holds the library, or a rounded extended MiB
+    // above 1024 (capped at 4096) for manual disk-limit suggestions.
     [[nodiscard]] static std::uint32_t diskLimitMiBFor(
         std::uint32_t tier, std::size_t textureCount) noexcept {
         const auto neededBytes =
@@ -95,9 +98,9 @@ struct ThumbnailTierPolicy {
             if (limit >= neededMiB) return limit;
         }
         if (neededMiB == 0) return diskLimitChoicesMiB.front();
-        // Extend in 128 MiB steps so a manual 512-px library can still be stored.
         const auto rounded = ((neededMiB + 127U) / 128U) * 128U;
-        return std::max(rounded, maxAutomaticDiskLimitMiB + 128U);
+        const auto extended = std::max(rounded, maxAutomaticDiskLimitMiB + 128U);
+        return std::min(extended, maximumManualDiskLimitMiB);
     }
 
     struct Selection {
@@ -107,9 +110,8 @@ struct ThumbnailTierPolicy {
         bool steppedDownForDisk{false};
     };
 
-    // Automatic: cover the card, then step down when one screen misses the GPU budget
-    // or when the library needs more than 1024 MiB. Manual: keep the chosen tier and
-    // extend the disk limit past 1024 when needed.
+    // Automatic disk path never exceeds 1024 MiB. Manual disk overrides live in
+    // ThumbnailCacheSetting and are applied separately up to 4096 MiB.
     [[nodiscard]] static Selection resolve(
         float contentWidth,
         float contentHeight,
@@ -119,7 +121,8 @@ struct ThumbnailTierPolicy {
         Selection result;
         if (manualTier && validTier(*manualTier)) {
             result.tier = *manualTier;
-            result.diskLimitMiB = diskLimitMiBFor(result.tier, textureCount);
+            result.diskLimitMiB = std::min(
+                diskLimitMiBFor(result.tier, textureCount), maxAutomaticDiskLimitMiB);
             return result;
         }
 

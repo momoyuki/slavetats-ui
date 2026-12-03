@@ -179,14 +179,18 @@ Browser position	Browser position
 Left	Left
 Right	Right
 Could not save the browser position.	Could not save the browser position.
+Could not save the live preview setting.	Could not save the live preview setting.
+Live Preview	Live Preview
 Tattoos per row	Tattoos per row
 Could not save the tattoos per row setting.	Could not save the tattoos per row setting.
 Thumbnail size	Thumbnail size
 Automatic	Automatic
 Could not save the thumbnail size setting.	Could not save the thumbnail size setting.
-Thumbnail size follows the game resolution and tattoos per row. Choose Automatic, or pick 192, 256, 384, or 512 pixels. The disk cache limit is set automatically; use Clear Thumbnail Cache to reset.	Thumbnail size follows the game resolution and tattoos per row. Choose Automatic, or pick 192, 256, 384, or 512 pixels. The disk cache limit is set automatically; use Clear Thumbnail Cache to reset.
+Thumbnail size follows the game resolution and tattoos per row. Choose Automatic, or pick a size from 64 to 512 in 64-pixel steps. Disk cache limit is automatic up to 1024 MiB, or set manually up to 4096 MiB. Use Build Thumbnail Cache to rebuild; Clear Thumbnail Cache resets files.	Thumbnail size follows the game resolution and tattoos per row. Choose Automatic, or pick a size from 64 to 512 in 64-pixel steps. Disk cache limit is automatic up to 1024 MiB, or set manually up to 4096 MiB. Use Build Thumbnail Cache to rebuild; Clear Thumbnail Cache resets files.
 Thumbnail disk cache limit: %u MiB (automatic)	Thumbnail disk cache limit: %u MiB (automatic)
 Could not apply or save the automatic disk cache limit.	Could not apply or save the automatic disk cache limit.
+Could not apply or save the disk cache limit.	Could not apply or save the disk cache limit.
+Could not save the disk cache limit.	Could not save the disk cache limit.
 Opening frame X offset (Left)	Opening frame X offset (Left)
 Opening frame X offset (Right)	Opening frame X offset (Right)
 Could not save the initial camera position.	Could not save the initial camera position.

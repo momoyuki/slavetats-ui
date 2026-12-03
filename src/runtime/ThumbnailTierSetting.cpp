@@ -23,13 +23,10 @@ bool ThumbnailTierSetting::load() {
         return true;
     }
     if (!value.is_number_integer()) return false;
-    for (const auto tier : {192U, 256U, 384U, 512U}) {
-        if (value == tier) {
-            m_tier.store(tier);
-            return true;
-        }
-    }
-    return false;
+    const auto tier = value.get<std::uint32_t>();
+    if (!validManual(tier)) return false;
+    m_tier.store(tier);
+    return true;
 }
 
 bool ThumbnailTierSetting::selectAutomatic() {

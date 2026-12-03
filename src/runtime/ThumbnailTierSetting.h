@@ -1,5 +1,7 @@
 #pragma once
 
+#include "runtime/ThumbnailTierPolicy.h"
+
 #include <atomic>
 #include <cstdint>
 #include <memory>
@@ -15,7 +17,7 @@ public:
     static constexpr std::uint32_t automaticSentinel = 0;
 
     [[nodiscard]] static constexpr bool validManual(std::uint32_t value) noexcept {
-        return value == 192 || value == 256 || value == 384 || value == 512;
+        return ThumbnailTierPolicy::validTier(value);
     }
 
     explicit ThumbnailTierSetting(std::shared_ptr<PluginConfigFile> config);

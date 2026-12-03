@@ -186,6 +186,7 @@ set(sources
     src/runtime/HotkeyBinding.cpp
     src/runtime/ThumbnailBackgroundSetting.cpp
     src/runtime/ThumbnailCacheSetting.cpp
+    src/runtime/LivePreviewSetting.cpp
     src/runtime/ThumbnailTierSetting.cpp
     src/runtime/TattoosPerRowSetting.cpp
     src/runtime/MenuSideSetting.cpp
@@ -257,6 +258,13 @@ if(BUILD_TESTING)
     target_include_directories(ThumbnailBackgroundSettingTests PRIVATE src)
     target_link_libraries(ThumbnailBackgroundSettingTests PRIVATE nlohmann_json::nlohmann_json)
     add_test(NAME ThumbnailBackgroundSettingTests COMMAND ThumbnailBackgroundSettingTests)
+    add_executable(LivePreviewSettingTests
+        tests/runtime/LivePreviewSettingTests.cpp
+        src/runtime/LivePreviewSetting.cpp
+        src/runtime/PluginConfigFile.cpp)
+    target_include_directories(LivePreviewSettingTests PRIVATE src)
+    target_link_libraries(LivePreviewSettingTests PRIVATE nlohmann_json::nlohmann_json)
+    add_test(NAME LivePreviewSettingTests COMMAND LivePreviewSettingTests)
     add_executable(BrowserCameraPoseTests
         src/native/BrowserCameraPose.cpp
         tests/native/BrowserCameraPoseTests.cpp
@@ -513,6 +521,7 @@ if(BUILD_TESTING)
         src/runtime/HotkeyBinding.cpp
         src/runtime/ThumbnailBackgroundSetting.cpp
         src/runtime/ThumbnailCacheSetting.cpp
+        src/runtime/LivePreviewSetting.cpp
         src/runtime/ThumbnailTierSetting.cpp
         src/runtime/TattoosPerRowSetting.cpp
         src/runtime/MenuSideSetting.cpp

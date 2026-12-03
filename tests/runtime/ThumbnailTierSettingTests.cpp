@@ -28,7 +28,7 @@ void settingsValidateAndPreserveOtherKeys() {
         value["favorites"] = {"keep"};
         return {};
     }).has_value(), "fixture should save");
-    for (const auto tier : {192U, 256U, 384U, 512U}) {
+    for (const auto tier : {64U, 128U, 192U, 256U, 320U, 384U, 448U, 512U}) {
         expect(setting.selectManual(tier), "approved tier should save");
         stui::runtime::ThumbnailTierSetting restored(config);
         expect(restored.load() && restored.manualTier() == tier,
@@ -42,12 +42,12 @@ void settingsValidateAndPreserveOtherKeys() {
         saved->at("thumbnailDiskCacheLimitMiB") == 512 &&
         saved->at("favorites") == nlohmann::json({"keep"}),
         "save preserves other settings");
-    for (const auto invalid : {0U, 128U, 200U, 768U, 1024U}) {
+    for (const auto invalid : {0U, 96U, 200U, 768U, 1024U}) {
         expect(setting.selectManual(256), "fixture should select manual");
         expect(!setting.selectManual(invalid) && setting.manualTier() == 256,
             "invalid selections must preserve applied value");
     }
-    for (const auto* invalid : {"true", "null", "\"512\"", "512.0", "\"auto\"", "128", "{}"}) {
+    for (const auto* invalid : {"true", "null", "\"512\"", "512.0", "\"auto\"", "96", "{}"}) {
         expect(setting.selectManual(384), "fixture should select nondefault");
         { std::ofstream output(path); output << "{\"thumbnailTier\":" << invalid << "}"; }
         expect(!setting.load() && setting.automatic(),

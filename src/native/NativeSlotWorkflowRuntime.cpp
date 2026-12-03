@@ -182,6 +182,14 @@ void NativeSlotWorkflowRuntime::invalidateCatalogPreview() noexcept {
     m_model.setCatalogPreviewActive(false);
 }
 
+void NativeSlotWorkflowRuntime::setCatalogPreviewEnabled(bool enabled) noexcept {
+    m_catalogPreviewEnabled.store(enabled);
+}
+
+bool NativeSlotWorkflowRuntime::catalogPreviewEnabled() const noexcept {
+    return m_catalogPreviewEnabled.load();
+}
+
 NativeSlotWorkflowRuntime::NativeSlotWorkflowRuntime(
     NativeSlotWorkflowModel& model,
     NearbyActorRuntimeTag,
@@ -308,8 +316,9 @@ void NativeSlotWorkflowRuntime::pump() {
             return;
         }
     }
-    if (m_catalogPreviewBegin && !m_catalogPreviewBeginPending &&
-        !m_catalogPreviewSession && !m_catalogPreviewModel.open()) {
+    if (m_catalogPreviewEnabled.load() && m_catalogPreviewBegin &&
+        !m_catalogPreviewBeginPending && !m_catalogPreviewSession &&
+        !m_catalogPreviewModel.open()) {
         const auto context = m_model.catalogPreviewContext();
         if (context && m_catalogPreviewAttempt != context) {
             scheduleCatalogPreviewBegin(*context);

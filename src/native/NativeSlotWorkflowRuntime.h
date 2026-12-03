@@ -130,6 +130,8 @@ public:
     [[nodiscard]] bool closeCatalogPreview(bool closeMenu);
     void retryCatalogPreview();
     void invalidateCatalogPreview() noexcept;
+    void setCatalogPreviewEnabled(bool enabled) noexcept;
+    [[nodiscard]] bool catalogPreviewEnabled() const noexcept;
 
 private:
     void scheduleActorTarget(ActorTargetResolutionTicket ticket);
@@ -205,6 +207,7 @@ private:
     std::vector<std::pair<std::uint64_t, core::RestoreTattooLoadoutResult>>
         m_tattooLoadoutRestoreCompletions;
     std::atomic_bool m_inFlight{false};
+    std::atomic_bool m_catalogPreviewEnabled{true};
 };
 
 }  // namespace stui::native
