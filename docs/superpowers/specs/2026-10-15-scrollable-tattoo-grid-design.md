@@ -2,13 +2,24 @@
 
 ## Intent
 
-Make tattoo browsing feel like a visual gallery: up to six thumbnails per row, a stable vertical scroll, readable tattoo names, and the selected Actor visible beside the panel. The user chose this as the first UI improvement after reviewing SlavetatsUIPzx and Fitting Room.
+Make tattoo browsing feel like a visual gallery: a stable vertical scroll, readable tattoo names, and the selected Actor visible beside the panel. The user chose this as the first UI improvement after reviewing SlavetatsUIPzx and Fitting Room.
 
-The Outfit Gallery video shared on 2026-10-15 is a visual reference for the overall interaction: a compact scrollable gallery stays beside a large, unobstructed character view while the user moves through visual choices. Our catalog remains a tattoo browser, with six columns at a typical wide viewport as requested. The video does not replace the separate safety design required for tattoo hover preview.
+The Outfit Gallery video shared on 2026-10-15 is a visual reference for the overall interaction: a compact scrollable gallery stays beside a large, unobstructed character view while the user moves through visual choices. Our catalog remains a tattoo browser. The video does not replace the separate safety design required for tattoo hover preview.
+
+## Current gallery contract (2026-12, tattoos-per-row)
+
+Supersedes the original fixed six-column / fixed 192-pixel claims below where they conflict.
+
+- Player setting `tattoosPerRow` (3–8, default 4) is the Browse column count. Card width is panel content width ÷ count; the picture box is square with that width so fewer columns mean larger tattoos.
+- Current Slots stays at four columns.
+- Thumbnail longest-side tier is chosen from `{64,128,192,256,320,384,448,512}` to match the live backbuffer card size (dpiScale = 1), with a launcher Automatic / manual override. Automatic may step down so about one screen of pictures still fits the 16 MiB GPU budget, and so the automatic disk limit stays ≤ 1024 MiB.
+- Disk cache limit is automatic from active tier × installed texture count (manual override still allowed up to 4096 MiB). Changing per-row or auto tier must not clear or rebuild the whole disk cache; browsing preloads only visible cards into the new tier key (`thumbnail-v9:` + size, tag `STUITH9`).
+- Full worker-queue / scheduler submit rejection completes as cancelled (retryable), not sticky broken for the catalog epoch.
+- Plan and acceptance checklist: `docs/plans/configurable-tattoos-per-row.md`. In-game 1080p / 1440p / 4K acceptance remains owner-gated.
 
 ## Scope
 
-- The existing SKSE Menu Framework Browse screen presents all filtered catalog matches in a vertically scrolling grid. At the usual 1920-pixel viewport, six columns fit in the existing left panel; narrow panels use fewer columns so cards remain usable.
+- The existing SKSE Menu Framework Browse screen presents all filtered catalog matches in a vertically scrolling grid. Column count follows the saved tattoos-per-row setting (see Current gallery contract).
 - Search and contextual filters keep their current semantics. Changing a filter returns the grid to its top. Opening a tattoo retains the explicit target and existing confirmation flow.
 - Only the visible rows and a small margin around them request DDS thumbnails. Offscreen cards retain placeholders until scrolled into view. Missing or broken textures keep their existing status treatment.
 - Catalog gallery cards fit the visible alpha region of each DDS to the thumbnail
@@ -112,6 +123,8 @@ retained motif detail. In-game quality/performance acceptance remains pending.
 The browser performance design supersedes the synchronous thumbnail scheduling
 and BC7 mip description above. One owned worker performs bounded DDS processing,
 disk cache work and D3D11 device resource creation; engine archive reads remain
-scheduled on SKSE. Supported single 2D thumbnails fit 192 pixels across formats.
-The full-resolution crop preserves small motifs; BC7 uses a bounded RGBA scratch
-without source-sized crop/premultiplication copies. Cached representations use v8.
+scheduled on SKSE. Supported single 2D thumbnails fit the active tier across
+formats (see Current gallery contract). The full-resolution crop preserves small
+motifs; BC7 uses a bounded RGBA scratch without source-sized crop/premultiplication
+copies. Cached representations use `thumbnail-v9:` / `STUITH9` with the tier in
+the key.

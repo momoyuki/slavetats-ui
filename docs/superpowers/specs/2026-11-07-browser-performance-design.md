@@ -10,7 +10,15 @@ Reduce unnecessary render/game-thread work across the existing browser without w
 ## Decisions
 - Cache catalog contextual facets until relevant filter/catalog changes. Reuse one query result for pagination and scroll; suppress no-op filter updates.
 - Use a single owned thumbnail worker for disk/CPU preparation and GPU resource creation where D3D11 permits. Engine archive reads remain scheduled through SKSE. Publish bounded, cancellable work; never block render on disk/decoding locks. Worker lifetime must end before its source is destroyed. No detached threads.
-- All supported 2D thumbnails, including fallback formats, must fit 192 pixels. Reject unsupported or excessive source allocations before full decode. The user explicitly accepted no thumbnail for sources above 16M pixels (including 8K); original tattoo application is unchanged. Preserve alpha-weighted cropping/clarity and source tattoo files. Bound decode scratch space explicitly; preserve 64-entry/16 MiB cache budgets.
+- All supported 2D thumbnails, including fallback formats, must fit the active
+  thumbnail tier (64–512 px, see tattoos-per-row Phase 2). Reject unsupported or
+  excessive source allocations before full decode. The user explicitly accepted
+  no thumbnail for sources above 16M pixels (including 8K); original tattoo
+  application is unchanged. Preserve alpha-weighted cropping/clarity and source
+  tattoo files. Bound decode scratch space explicitly; preserve 64-entry/16 MiB
+  GPU cache budgets and step the automatic tier down when one screen of pictures
+  would not fit. Full worker-queue rejection is cancelled (retryable), not sticky
+  broken.
 - Keep preview ownership/slot validation. The user approved removing automatic 500 ms overwrite recovery on 2026-11-07; explicit selection/edits still paint, and save/restore revalidate. Coalesce edits and avoid resetting texture properties for scalar-only edits. Do not reduce correctness checks to stale cached actor state.
 - Preserve per-frame camera ownership enforcement when needed, but avoid scheduling work for unsupported NPC/no-camera targets. Idle Player camera enforcement stays until measured safe to relax.
 - Move cache maintenance off render/game paths where safe, keep hysteretic pruning, and avoid per-message flushing of routine diagnostics.

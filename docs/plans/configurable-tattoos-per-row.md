@@ -1,14 +1,12 @@
 # Plan: configurable tattoos per row
 
-This is a plan only. It does not change the game. Implementation waits until the owner says to start, on the local development machine.
+**Status (2026-12-03):** Phase 1 and Phase 2 code landed on `main` through PR #30 (merged with SlaveTatsNG interface v2). Automated unit/ctest coverage exists for the setting, grid metrics, and tier policy. **Remaining:** owner in-game acceptance at 1080p / 1440p / 4K (see [Phase 1 manual test](#phase-1-manual-test)), plus any small follow-ups found against the handoff rules below. Do not treat this file as "not started."
 
-Read this from the top. Phase 1 is the player setting for how many tattoo cards sit on one row. Phase 2 is the thumbnail-resolution and cache-size work. The owner answered the Phase 2 direction on 2026-11-26. Those answers are in [Handoff](#handoff-for-the-local-development-machine). They override the older "ask first" recommendations later in this file. Still do not write the feature until the owner says start.
+Read this from the top. Phase 1 is the player setting for how many tattoo cards sit on one row. Phase 2 is the thumbnail-resolution and cache-size work. The owner answered the Phase 2 direction on 2026-11-26. Those answers are in [Handoff](#handoff-for-the-local-development-machine). They override the older "ask first" recommendations later in this file.
 
 ## Handoff for the local development machine
 
-Cloud session `bc-6de1b84b-4800-5e13-940b-8aac3d8f8352` stopped after the plan and these decisions. No self-hosted worker was connected, so this branch is the handoff. Continue from draft PR https://github.com/momoyuki/slavetats-ui/pull/27 on branch `cursor/configurable-tattoos-per-row-plan-8352`.
-
-Do not implement yet. The next session should read this file, confirm the decisions below, and wait for the owner to say start. When they do, implement on this branch. Do not open a second plan.
+Original cloud handoff came from session `bc-6de1b84b-4800-5e13-940b-8aac3d8f8352` / draft plan PR #27. Implementation later shipped on `feature/configurable-tattoos-per-row` and merged via PR #30. Keep using this file as the behavior contract for residual QA and docs sync.
 
 ### Owner decisions, 2026-11-26
 

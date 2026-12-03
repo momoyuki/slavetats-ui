@@ -114,7 +114,9 @@ void NativeThumbnailRuntime::pump() {
     try {
         dispatch(std::move(task));
     } catch (...) {
-        complete(std::unexpected(NativeThumbnailFailure::broken));
+        // Submit rejection (full worker queue / scheduler refuse) is transient.
+        // Mark cancelled so browsing retries instead of sticky-broken for the epoch.
+        complete(std::unexpected(NativeThumbnailFailure::cancelled));
     }
 }
 
