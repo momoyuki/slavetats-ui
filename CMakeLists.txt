@@ -587,7 +587,7 @@ if(BUILD_TESTING)
     add_test(
         NAME SlaveTatsApplyUpgradePolicyTests
         COMMAND ${CMAKE_COMMAND}
-            -DSOURCE_FILE=${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/SlaveTatsRuntime.cpp
+            -DSOURCE_FILE=${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/SlaveTatsNgApiAdapter.cpp
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/runtime/VerifySlaveTatsApplyUpgradePolicy.cmake
     )
 
