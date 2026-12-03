@@ -100,6 +100,9 @@ set(headers
     include/FLICK/imgui/imgui.h
     include/FLICK/imgui/imconfig.h
     include/SlaveTatsNG_Interface.h
+    include/SlaveTatsNG_InterfaceV2.h
+    src/runtime/SlaveTatsNgInterface.h
+    src/runtime/SlaveTatsNgApiAdapter.h
     include/JContainers/jc_interface.h
     include/JContainers/jcontainers_constants.h
     include/jcontainers_mini.h
@@ -131,6 +134,7 @@ set(headers
     src/runtime/ApplicationRuntime.h
     src/runtime/HotkeyBinding.h
     src/runtime/ThumbnailCacheSetting.h
+    src/runtime/TattoosPerRowSetting.h
     src/runtime/MenuSideSetting.h
     src/runtime/PluginConfigFile.h
     src/runtime/FavoriteStore.h
@@ -185,6 +189,9 @@ set(sources
     src/runtime/HotkeyBinding.cpp
     src/runtime/ThumbnailBackgroundSetting.cpp
     src/runtime/ThumbnailCacheSetting.cpp
+    src/runtime/LivePreviewSetting.cpp
+    src/runtime/ThumbnailTierSetting.cpp
+    src/runtime/TattoosPerRowSetting.cpp
     src/runtime/MenuSideSetting.cpp
     src/runtime/PluginConfigFile.cpp
     src/runtime/FavoriteStore.cpp
@@ -193,6 +200,7 @@ set(sources
     src/runtime/TattooLoadoutStore.cpp
     src/runtime/TattooLoadoutOrchestration.cpp
     src/runtime/UpdateTattooAppearanceOrchestration.cpp
+    src/runtime/SlaveTatsNgApiAdapter.cpp
     src/runtime/SlaveTatsRuntime.cpp
     src/runtime/CatalogPreviewVisualSession.cpp
     src/runtime/CatalogPreviewRuntimeSession.cpp
@@ -254,6 +262,13 @@ if(BUILD_TESTING)
     target_include_directories(ThumbnailBackgroundSettingTests PRIVATE src)
     target_link_libraries(ThumbnailBackgroundSettingTests PRIVATE nlohmann_json::nlohmann_json)
     add_test(NAME ThumbnailBackgroundSettingTests COMMAND ThumbnailBackgroundSettingTests)
+    add_executable(LivePreviewSettingTests
+        tests/runtime/LivePreviewSettingTests.cpp
+        src/runtime/LivePreviewSetting.cpp
+        src/runtime/PluginConfigFile.cpp)
+    target_include_directories(LivePreviewSettingTests PRIVATE src)
+    target_link_libraries(LivePreviewSettingTests PRIVATE nlohmann_json::nlohmann_json)
+    add_test(NAME LivePreviewSettingTests COMMAND LivePreviewSettingTests)
     add_executable(BrowserCameraPoseTests
         src/native/BrowserCameraPose.cpp
         tests/native/BrowserCameraPoseTests.cpp
@@ -291,6 +306,30 @@ if(BUILD_TESTING)
     target_include_directories(ThumbnailCacheSettingTests PRIVATE src)
     target_link_libraries(ThumbnailCacheSettingTests PRIVATE nlohmann_json::nlohmann_json)
     add_test(NAME ThumbnailCacheSettingTests COMMAND ThumbnailCacheSettingTests)
+
+    add_executable(TattoosPerRowSettingTests
+        src/runtime/TattoosPerRowSetting.cpp
+        src/runtime/PluginConfigFile.cpp
+        tests/runtime/TattoosPerRowSettingTests.cpp
+    )
+    target_include_directories(TattoosPerRowSettingTests PRIVATE src)
+    target_link_libraries(TattoosPerRowSettingTests PRIVATE nlohmann_json::nlohmann_json)
+    add_test(NAME TattoosPerRowSettingTests COMMAND TattoosPerRowSettingTests)
+
+    add_executable(ThumbnailTierPolicyTests
+        tests/runtime/ThumbnailTierPolicyTests.cpp
+    )
+    target_include_directories(ThumbnailTierPolicyTests PRIVATE src)
+    add_test(NAME ThumbnailTierPolicyTests COMMAND ThumbnailTierPolicyTests)
+
+    add_executable(ThumbnailTierSettingTests
+        src/runtime/ThumbnailTierSetting.cpp
+        src/runtime/PluginConfigFile.cpp
+        tests/runtime/ThumbnailTierSettingTests.cpp
+    )
+    target_include_directories(ThumbnailTierSettingTests PRIVATE src)
+    target_link_libraries(ThumbnailTierSettingTests PRIVATE nlohmann_json::nlohmann_json)
+    add_test(NAME ThumbnailTierSettingTests COMMAND ThumbnailTierSettingTests)
 
     add_executable(MenuSideSettingTests
         src/runtime/MenuSideSetting.cpp
@@ -486,6 +525,9 @@ if(BUILD_TESTING)
         src/runtime/HotkeyBinding.cpp
         src/runtime/ThumbnailBackgroundSetting.cpp
         src/runtime/ThumbnailCacheSetting.cpp
+        src/runtime/LivePreviewSetting.cpp
+        src/runtime/ThumbnailTierSetting.cpp
+        src/runtime/TattoosPerRowSetting.cpp
         src/runtime/MenuSideSetting.cpp
         src/runtime/PluginConfigFile.cpp
         src/native/NativeCatalogBrowserModel.cpp
@@ -545,7 +587,7 @@ if(BUILD_TESTING)
     add_test(
         NAME SlaveTatsApplyUpgradePolicyTests
         COMMAND ${CMAKE_COMMAND}
-            -DSOURCE_FILE=${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/SlaveTatsRuntime.cpp
+            -DSOURCE_FILE=${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/SlaveTatsNgApiAdapter.cpp
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/runtime/VerifySlaveTatsApplyUpgradePolicy.cmake
     )
 
@@ -574,6 +616,7 @@ if(BUILD_TESTING)
         src/runtime/CatalogPreviewVisualSession.cpp
         src/textures/TextureResolver.cpp
         src/runtime/OverlaySlotConfiguration.cpp
+        src/runtime/SlaveTatsNgApiAdapter.cpp
         src/runtime/SlaveTatsRuntime.cpp
         src/runtime/TattooLoadoutOrchestration.cpp
         src/runtime/UpdateTattooAppearanceOrchestration.cpp
@@ -593,6 +636,7 @@ if(BUILD_TESTING)
         src/textures/TextureResolver.cpp
         src/runtime/ApplicationRuntime.cpp
         src/runtime/OverlaySlotConfiguration.cpp
+        src/runtime/SlaveTatsNgApiAdapter.cpp
         src/runtime/SlaveTatsRuntime.cpp
         src/runtime/TattooLoadoutOrchestration.cpp
         src/runtime/UpdateTattooAppearanceOrchestration.cpp
@@ -602,6 +646,13 @@ if(BUILD_TESTING)
     target_include_directories(ApplicationRuntimeTests PRIVATE src include)
     target_link_libraries(ApplicationRuntimeTests PRIVATE CommonLibSSE::CommonLibSSE)
     add_test(NAME ApplicationRuntimeTests COMMAND ApplicationRuntimeTests)
+
+    add_executable(SlaveTatsNgInterfaceTests
+        tests/runtime/SlaveTatsNgInterfaceTests.cpp
+    )
+    target_include_directories(SlaveTatsNgInterfaceTests PRIVATE src include)
+    target_link_libraries(SlaveTatsNgInterfaceTests PRIVATE CommonLibSSE::CommonLibSSE)
+    add_test(NAME SlaveTatsNgInterfaceTests COMMAND SlaveTatsNgInterfaceTests)
 
     add_executable(JContainersMiniTests
         tests/runtime/JContainersMiniTests.cpp

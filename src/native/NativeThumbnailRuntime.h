@@ -40,6 +40,8 @@ public:
     [[nodiscard]] virtual bool clearDiskCache() { return false; }
     [[nodiscard]] virtual bool prepareDiskCache(std::string_view) { return false; }
     [[nodiscard]] virtual std::uintmax_t diskCacheBytes() const { return 0; }
+    virtual void setThumbnailMaxSize(std::size_t) {}
+    [[nodiscard]] virtual std::size_t thumbnailMaxSize() const noexcept { return 192; }
     virtual bool available() const noexcept = 0;
 };
 
@@ -85,6 +87,10 @@ public:
     void pumpDiskCacheBuild();
     [[nodiscard]] ThumbnailCacheBuildStatus diskCacheBuildStatus() const;
     [[nodiscard]] std::uintmax_t diskCacheBytes() const;
+    // Applies the active thumbnail pixel tier. Changes the disk-cache key space.
+    // Clears GPU-resident thumbnails immediately; disk clear stays on the worker path.
+    bool applyThumbnailMaxSize(std::size_t maxThumbnailSize);
+    [[nodiscard]] std::size_t thumbnailMaxSize() const noexcept;
 
 private:
     void dispatch(NativeThumbnailTask task);
@@ -100,6 +106,7 @@ private:
     ThumbnailCacheClearState m_clearState{ThumbnailCacheClearState::idle};
     ThumbnailCacheClearState m_limitState{ThumbnailCacheClearState::idle};
     std::uint32_t m_diskCacheLimitMiB{256};
+    std::size_t m_thumbnailMaxSize{192};
     bool m_buildInFlight{};
     std::uint64_t m_buildGeneration{};
     std::atomic_bool m_stopping{};

@@ -26,7 +26,7 @@ Install and enable all of these before loading SlaveTats UI:
 |-----|-------|
 | [SKSE64](https://skse.silverlock.org/) | Must match the installed Skyrim SE/AE version |
 | [SKSE Menu Framework](https://www.nexusmods.com/skyrimspecialedition/mods/120352) | Version 3.x |
-| [SlaveTatsNG](https://github.com/nopse0/SlaveTatsNG/tree/master) | Provides the tattoo runtime API |
+| [SlaveTatsNG](https://github.com/nopse0/SlaveTatsNG/tree/master) | Interface v1 (tag `v0.9.3`) or v2 (tag `v0.9.4` / CMake `0.9.5`). Check `SlaveTatsUI.log` for the bound interface number. Leave `slaveTatsCompatibility=false`. |
 | [JContainers SE](https://www.nexusmods.com/skyrimspecialedition/mods/16495) | Provides SlaveTats data storage |
 | One or more SlaveTats texture packs | Loose files and BSA archives are supported |
 

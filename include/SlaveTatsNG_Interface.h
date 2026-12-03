@@ -19,6 +19,7 @@ namespace slavetats
 			Interface,
 		};
 
+		// Interface version 1 — SlaveTatsNG tag v0.9.3 (58d4cb95; CMake VERSION 0.9.2).
 		struct Addresses
 		{
 			enum

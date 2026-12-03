@@ -1,5 +1,6 @@
 #include "runtime/TattooLoadoutOrchestration.h"
 
+#include <optional>
 #include <utility>
 
 namespace stui::runtime {
@@ -19,13 +20,26 @@ core::TattooLoadoutRestoreResultValue incompleteRollback(
     return value;
 }
 
-core::RestoreTattooLoadoutResult rollback(
+core::ServiceError invalidRetryError() {
+    return {
+        .code = core::ServiceErrorCode::synchronizeFailed,
+        .message = "Tattoo loadout synchronization retry is stale or belongs to another Actor",
+    };
+}
+
+}  // namespace
+
+std::optional<core::RestoreTattooLoadoutResult> rollbackTattooLoadout(
     const core::TattooLoadoutPlan& plan,
     const core::TattooLoadoutRollbackSnapshot& snapshot,
     ITattooLoadoutBackend& backend,
     TattooLoadoutRetryRegistry& retries) {
-    if (!backend.applyRollback(snapshot)) {
+    const auto progress = backend.applyRollback(plan, snapshot);
+    if (!progress) {
         return incompleteRollback(plan.actorFormId, backend.verifyRollback(snapshot));
+    }
+    if (*progress == TattooLoadoutActionProgress::waitForQueuedAdd) {
+        return std::nullopt;
     }
     if (!backend.synchronize(plan.actorFormId)) {
         auto pending = result(
@@ -46,15 +60,6 @@ core::RestoreTattooLoadoutResult rollback(
     }
     return result(plan.actorFormId, core::TattooLoadoutRestoreState::rollbackComplete);
 }
-
-core::ServiceError invalidRetryError() {
-    return {
-        .code = core::ServiceErrorCode::synchronizeFailed,
-        .message = "Tattoo loadout synchronization retry is stale or belongs to another Actor",
-    };
-}
-
-}  // namespace
 
 core::TattooLoadoutRetryId TattooLoadoutRetryRegistry::store(
     TattooLoadoutRetryContext context) {
@@ -82,8 +87,55 @@ void TattooLoadoutRetryRegistry::erase(const core::TattooLoadoutRetryId id) noex
     m_contexts.erase(id);
 }
 
-core::RestoreTattooLoadoutResult executeTattooLoadout(
+std::optional<core::RestoreTattooLoadoutResult> continueTattooLoadout(
+    TattooLoadoutExecution& execution,
+    ITattooLoadoutBackend& backend,
+    TattooLoadoutRetryRegistry& retries) {
+    if (!execution.active) {
+        return core::RestoreTattooLoadoutResult(std::unexpected(core::ServiceError{
+            .code = core::ServiceErrorCode::applyFailed,
+            .message = "Tattoo loadout execution is not active",
+        }));
+    }
+
+    while (execution.nextActionIndex < execution.plan.actions.size()) {
+        const auto progress = backend.applyAction(execution.plan.actions[execution.nextActionIndex]);
+        if (!progress) {
+            execution.active = false;
+            return rollbackTattooLoadout(execution.plan, execution.snapshot, backend, retries);
+        }
+        if (*progress == TattooLoadoutActionProgress::waitForQueuedAdd) {
+            return std::nullopt;
+        }
+        ++execution.nextActionIndex;
+    }
+
+    if (!backend.synchronize(execution.plan.actorFormId)) {
+        execution.active = false;
+        auto pending = result(execution.plan.actorFormId,
+            core::TattooLoadoutRestoreState::forwardSynchronizationPending);
+        pending.synchronizationRetryAvailable = true;
+        pending.retryId = retries.store({
+            .actorFormId = execution.plan.actorFormId,
+            .phase = TattooLoadoutRetryPhase::forwardSync,
+            .forwardPlan = execution.plan,
+            .rollbackSnapshot = execution.snapshot,
+        });
+        return pending;
+    }
+
+    const auto verification = backend.verifyForward(execution.plan);
+    if (!verification.matches) {
+        execution.active = false;
+        return rollbackTattooLoadout(execution.plan, execution.snapshot, backend, retries);
+    }
+    execution.active = false;
+    return result(execution.plan.actorFormId, core::TattooLoadoutRestoreState::success);
+}
+
+std::optional<core::RestoreTattooLoadoutResult> beginTattooLoadout(
     const core::RestoreTattooLoadoutRequest& request,
+    TattooLoadoutExecution& execution,
     ITattooLoadoutBackend& backend,
     TattooLoadoutRetryRegistry& retries) {
     auto planned = backend.preflight({
@@ -103,31 +155,55 @@ core::RestoreTattooLoadoutResult executeTattooLoadout(
         return rejected;
     }
     auto snapshot = backend.captureRollback(*planned);
-    if (!snapshot) return std::unexpected(std::move(snapshot.error()));
+    if (!snapshot) {
+        return core::RestoreTattooLoadoutResult(std::unexpected(std::move(snapshot.error())));
+    }
 
-    for (const auto& action : planned->actions) {
-        if (!backend.applyAction(action)) {
-            return rollback(*planned, *snapshot, backend, retries);
+    execution = TattooLoadoutExecution{
+        .plan = std::move(*planned),
+        .snapshot = std::move(*snapshot),
+        .nextActionIndex = 0,
+        .active = true,
+    };
+    return continueTattooLoadout(execution, backend, retries);
+}
+
+core::RestoreTattooLoadoutResult executeTattooLoadout(
+    const core::RestoreTattooLoadoutRequest& request,
+    ITattooLoadoutBackend& backend,
+    TattooLoadoutRetryRegistry& retries) {
+    TattooLoadoutExecution execution;
+    auto step = beginTattooLoadout(request, execution, backend, retries);
+    while (!step) {
+        const auto resumed = backend.resumePausedAction();
+        if (!resumed) {
+            execution.active = false;
+            auto rolled = rollbackTattooLoadout(
+                execution.plan, execution.snapshot, backend, retries);
+            if (!rolled) {
+                backend.abandonLatentLoadoutWork();
+                return std::unexpected(core::ServiceError{
+                    .code = core::ServiceErrorCode::applyFailed,
+                    .message = "Queued tattoo add did not appear during loadout rollback",
+                    .mutationSideEffect = core::MutationSideEffect::mayHaveOccurred,
+                });
+            }
+            return *rolled;
         }
+        if (*resumed == TattooLoadoutActionProgress::waitForQueuedAdd) {
+            // Sync execute cannot wait across frames; callers must use the latent poll path.
+            execution.active = false;
+            backend.abandonLatentLoadoutWork();
+            return std::unexpected(core::ServiceError{
+                .code = core::ServiceErrorCode::applyFailed,
+                .message = "Queued tattoo add did not appear in slot during loadout restore",
+                .mutationSideEffect = core::MutationSideEffect::mayHaveOccurred,
+            });
+        }
+        ++execution.nextActionIndex;
+        step = continueTattooLoadout(execution, backend, retries);
     }
-    if (!backend.synchronize(request.actorFormId)) {
-        auto pending = result(request.actorFormId,
-            core::TattooLoadoutRestoreState::forwardSynchronizationPending);
-        pending.synchronizationRetryAvailable = true;
-        pending.retryId = retries.store({
-            .actorFormId = request.actorFormId,
-            .phase = TattooLoadoutRetryPhase::forwardSync,
-            .forwardPlan = *planned,
-            .rollbackSnapshot = *snapshot,
-        });
-        return pending;
-    }
-
-    const auto verification = backend.verifyForward(*planned);
-    if (!verification.matches) {
-        return rollback(*planned, *snapshot, backend, retries);
-    }
-    return result(request.actorFormId, core::TattooLoadoutRestoreState::success);
+    return *step;
 }
 
 core::RestoreTattooLoadoutResult retryTattooLoadoutSynchronization(
@@ -152,7 +228,18 @@ core::RestoreTattooLoadoutResult retryTattooLoadoutSynchronization(
     if (context->phase == TattooLoadoutRetryPhase::forwardSync) {
         const auto verification = backend.verifyForward(context->forwardPlan);
         if (!verification.matches) {
-            return rollback(context->forwardPlan, context->rollbackSnapshot, backend, retries);
+            auto rolled = rollbackTattooLoadout(
+                context->forwardPlan, context->rollbackSnapshot, backend, retries);
+            if (!rolled) {
+                // SlaveTatsRuntime keeps m_pendingRollback for pollLatentLoadoutRestore.
+                // Sync-only backends should override abandonLatentLoadoutWork if needed.
+                return std::unexpected(core::ServiceError{
+                    .code = core::ServiceErrorCode::applyFailed,
+                    .message = "Queued tattoo add did not appear during loadout rollback",
+                    .mutationSideEffect = core::MutationSideEffect::mayHaveOccurred,
+                });
+            }
+            return *rolled;
         }
         return result(request.actorFormId, core::TattooLoadoutRestoreState::success);
     }

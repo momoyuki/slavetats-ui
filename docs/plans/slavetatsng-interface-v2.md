@@ -8,7 +8,9 @@ Read this from the top. The decision is to keep talking to both interface v1 and
 
 No self-hosted worker was connected, so this branch is the handoff. Continue from draft PR https://github.com/momoyuki/slavetats-ui/pull/28 on branch `cursor/slavetatsng-interface-v2-6892`.
 
-Do not implement yet. The next session should read this file, confirm the decision below, and wait for the owner to say start. When they do, implement on this branch. Do not open a second plan. Do not switch to `feature/configurable-tattoos-per-row`. That branch is a different piece of work.
+Owner started local implementation on 2026-12-03 on branch `feat/slavetatsng-interface-v2`.
+SlaveTatsNG **master CMake VERSION is 0.9.5** with the same **interface version 2** as tag `v0.9.4`.
+Do not open a second plan. Do not switch to `feature/configurable-tattoos-per-row`.
 
 ### Decision
 

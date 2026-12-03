@@ -284,4 +284,20 @@ std::uintmax_t NativeThumbnailRuntime::diskCacheBytes() const {
     return m_source->diskCacheBytes();
 }
 
+bool NativeThumbnailRuntime::applyThumbnailMaxSize(std::size_t maxThumbnailSize) {
+    if (maxThumbnailSize == 0) return false;
+    if (m_thumbnailMaxSize == maxThumbnailSize &&
+        m_source->thumbnailMaxSize() == maxThumbnailSize) {
+        return false;
+    }
+    m_source->setThumbnailMaxSize(maxThumbnailSize);
+    m_thumbnailMaxSize = maxThumbnailSize;
+    m_controller.clear();
+    return true;
+}
+
+std::size_t NativeThumbnailRuntime::thumbnailMaxSize() const noexcept {
+    return m_thumbnailMaxSize;
+}
+
 }  // namespace stui::native

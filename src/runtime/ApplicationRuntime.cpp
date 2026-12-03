@@ -7,6 +7,11 @@ void ApplicationRuntime::bindSlaveTats(
     runtime_.bindSlaveTats(api);
 }
 
+void ApplicationRuntime::bindSlaveTatsV2(
+    const slavetats::interface_v2::Addresses* api) noexcept {
+    runtime_.bindSlaveTatsV2(api);
+}
+
 void ApplicationRuntime::noteSlaveTatsVersionMismatch(std::uint32_t version) noexcept {
     runtime_.noteSlaveTatsVersionMismatch(version);
 }

@@ -88,7 +88,9 @@ std::filesystem::path ThumbnailDiskCache::entryPath(std::string_view texturePath
     std::error_code error;
     const bool loose = std::filesystem::is_regular_file(loosePath, error) && !error;
     const auto stamp = loose ? fileStamp(loosePath) : m_archiveStamp;
-    auto hash = appendHash(kHashBasis, "thumbnail-v8:");
+    auto hash = appendHash(kHashBasis, "thumbnail-v9:");
+    hash = appendHash(hash, std::to_string(m_maxThumbnailSize));
+    hash = appendHash(hash, ":");
     hash = appendHash(hash, canonical);
     hash = appendHash(hash, loose ? ":loose:" : ":archive:");
     hash = appendHash(hash, std::to_string(stamp));
@@ -171,7 +173,9 @@ std::optional<std::uint64_t> ThumbnailDiskCache::revision(const TextureResource&
     for (const auto& part : relative) if (part == "..") contained = false;
     const bool loose = contained && std::filesystem::is_regular_file(candidate, error) && !error;
     const auto stamp = loose ? fileStamp(candidate) : m_archiveStamp;
-    auto hash = appendHash(kHashBasis, "thumbnail-v8:");
+    auto hash = appendHash(kHashBasis, "thumbnail-v9:");
+    hash = appendHash(hash, std::to_string(m_maxThumbnailSize));
+    hash = appendHash(hash, ":");
     hash = appendHash(hash, resource.kind() == TextureResourceKind::external ? "external:" : "catalog:");
     hash = appendHash(hash, resource.path());
     hash = appendHash(hash, loose ? ":loose:" : ":archive:");
@@ -207,6 +211,11 @@ bool ThumbnailDiskCache::setMaxBytes(std::uintmax_t maxBytes) {
     if (!prune(maxBytes)) return false;
     m_maxBytes = maxBytes;
     return true;
+}
+
+void ThumbnailDiskCache::setMaxThumbnailSize(std::size_t maxThumbnailSize) noexcept {
+    if (maxThumbnailSize == 0) return;
+    m_maxThumbnailSize = maxThumbnailSize;
 }
 
 bool ThumbnailDiskCache::prune(std::uintmax_t maxBytes) {

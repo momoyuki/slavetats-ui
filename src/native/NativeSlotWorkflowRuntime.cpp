@@ -182,6 +182,28 @@ void NativeSlotWorkflowRuntime::invalidateCatalogPreview() noexcept {
     m_model.setCatalogPreviewActive(false);
 }
 
+void NativeSlotWorkflowRuntime::setApplyLatentHooks(
+    std::function<bool()> hasLatent,
+    std::function<std::optional<core::ApplyTattooResult>()> pollLatent) noexcept {
+    m_applyHasLatent = std::move(hasLatent);
+    m_applyPollLatent = std::move(pollLatent);
+}
+
+void NativeSlotWorkflowRuntime::setLoadoutLatentHooks(
+    std::function<bool()> hasLatent,
+    std::function<std::optional<core::RestoreTattooLoadoutResult>()> pollLatent) noexcept {
+    m_loadoutHasLatent = std::move(hasLatent);
+    m_loadoutPollLatent = std::move(pollLatent);
+}
+
+void NativeSlotWorkflowRuntime::setCatalogPreviewEnabled(bool enabled) noexcept {
+    m_catalogPreviewEnabled.store(enabled);
+}
+
+bool NativeSlotWorkflowRuntime::catalogPreviewEnabled() const noexcept {
+    return m_catalogPreviewEnabled.load();
+}
+
 NativeSlotWorkflowRuntime::NativeSlotWorkflowRuntime(
     NativeSlotWorkflowModel& model,
     NearbyActorRuntimeTag,
@@ -308,8 +330,9 @@ void NativeSlotWorkflowRuntime::pump() {
             return;
         }
     }
-    if (m_catalogPreviewBegin && !m_catalogPreviewBeginPending &&
-        !m_catalogPreviewSession && !m_catalogPreviewModel.open()) {
+    if (m_catalogPreviewEnabled.load() && m_catalogPreviewBegin &&
+        !m_catalogPreviewBeginPending && !m_catalogPreviewSession &&
+        !m_catalogPreviewModel.open()) {
         const auto context = m_model.catalogPreviewContext();
         if (context && m_catalogPreviewAttempt != context) {
             scheduleCatalogPreviewBegin(*context);
@@ -420,15 +443,21 @@ void NativeSlotWorkflowRuntime::scheduleCatalogPreviewPaint(CatalogPreviewPaint 
 void NativeSlotWorkflowRuntime::scheduleCatalogPreviewCommit(CatalogPreviewCommit commit) {
     const auto request = catalogPreviewCommitRequest(commit, *m_catalogPreviewSession);
     const auto epoch = m_catalogPreviewEpoch;
-    NativeSlotTask task = [this, commit = std::move(commit), request, epoch] {
-        {
-        InFlightGuard guard(m_inFlight);
-        if (epoch != m_catalogPreviewEpoch) return;
+    m_inFlight.store(true);
+    NativeSlotTask task = [this, commit = std::move(commit), request, epoch]() mutable {
+        if (epoch != m_catalogPreviewEpoch) {
+            m_inFlight.store(false);
+            return;
+        }
         core::CatalogPreviewCommitResult result = std::unexpected(operationError(
             core::ServiceErrorCode::applyFailed, "Catalog preview Save failed."));
         try {
             if (m_catalogPreviewCommit) result = m_catalogPreviewCommit(request);
         } catch (...) {}
+        if (result && m_applyHasLatent && m_applyHasLatent()) {
+            scheduleCatalogPreviewCommitLatentPoll(std::move(commit), epoch, 0);
+            return;
+        }
         const bool written = result ||
             result.error().mutationSideEffect != core::MutationSideEffect::none;
         m_catalogPreviewModel.completeCommit(commit, result.has_value(), written);
@@ -448,7 +477,7 @@ void NativeSlotWorkflowRuntime::scheduleCatalogPreviewCommit(CatalogPreviewCommi
             m_catalogPreviewCloseRequested = false;
             m_model.refreshSelectedArea();
         }
-        }
+        m_inFlight.store(false);
         if (m_catalogPreviewCloseRequested && m_catalogPreviewModel.closing()) pump();
     };
     try { m_scheduler(std::move(task)); }
@@ -456,6 +485,73 @@ void NativeSlotWorkflowRuntime::scheduleCatalogPreviewCommit(CatalogPreviewCommi
         m_catalogPreviewModel.completeCommit(commit, false, false);
         m_catalogPreviewError = operationError(core::ServiceErrorCode::applyFailed,
             "Failed to schedule catalog preview Save.");
+        m_inFlight.store(false);
+    }
+}
+
+void NativeSlotWorkflowRuntime::scheduleCatalogPreviewCommitLatentPoll(
+    CatalogPreviewCommit commit, std::uint64_t epoch, int attempt) {
+    NativeSlotTask task = [this, commit = std::move(commit), epoch, attempt]() mutable {
+        if (epoch != m_catalogPreviewEpoch) {
+            m_inFlight.store(false);
+            return;
+        }
+        if (!m_applyPollLatent) {
+            m_catalogPreviewModel.completeCommit(commit, false, true);
+            m_catalogPreviewError = operationError(
+                core::ServiceErrorCode::applyFailed,
+                "Queued catalog Save cannot be polled.");
+            m_inFlight.store(false);
+            return;
+        }
+        std::optional<core::ApplyTattooResult> polled;
+        try {
+            polled = m_applyPollLatent();
+        } catch (...) {
+            polled = std::unexpected(operationError(
+                core::ServiceErrorCode::applyFailed,
+                "Queued catalog Save poll failed."));
+        }
+        if (!polled) {
+            if (attempt + 1 >= 30) {
+                m_catalogPreviewModel.completeCommit(commit, false, true);
+                m_catalogPreviewError = operationError(
+                    core::ServiceErrorCode::applyFailed,
+                    "Queued tattoo add did not appear before synchronize");
+                m_inFlight.store(false);
+                return;
+            }
+            scheduleCatalogPreviewCommitLatentPoll(std::move(commit), epoch, attempt + 1);
+            return;
+        }
+        const bool success = polled->has_value();
+        const bool written = success ||
+            (*polled).error().mutationSideEffect != core::MutationSideEffect::none;
+        m_catalogPreviewModel.completeCommit(commit, success, written);
+        if (!success) {
+            m_catalogPreviewError = (*polled).error();
+            if (m_catalogPreviewCloseRequested && !written) m_catalogPreviewModel.close();
+        } else {
+            m_catalogPreviewError.reset();
+            if (m_catalogPreviewPinnedIdentity) {
+                m_model.recordCatalogPreviewSaved(*m_catalogPreviewPinnedIdentity);
+            }
+            m_catalogPreviewPinnedIdentity.reset();
+            m_catalogPreviewSession.reset();
+            m_catalogPreviewAttempt.reset();
+            m_model.finishCatalogPreviewClose(m_catalogPreviewCloseMenu);
+            m_catalogPreviewCloseMenu = false;
+            m_catalogPreviewCloseRequested = false;
+            m_model.refreshSelectedArea();
+        }
+        m_inFlight.store(false);
+        if (m_catalogPreviewCloseRequested && m_catalogPreviewModel.closing()) pump();
+    };
+    try { m_scheduler(std::move(task)); }
+    catch (...) {
+        m_catalogPreviewModel.completeCommit(commit, false, true);
+        m_catalogPreviewError = operationError(core::ServiceErrorCode::applyFailed,
+            "Failed to schedule queued catalog Save poll.");
         m_inFlight.store(false);
     }
 }
@@ -623,8 +719,8 @@ void NativeSlotWorkflowRuntime::scheduleQuery(SlotQueryTicket ticket) {
 
 void NativeSlotWorkflowRuntime::scheduleApply(SlotApplyTicket ticket) {
     const std::uint64_t generation = ticket.generation;
-    NativeSlotTask task = [this, ticket = std::move(ticket)] {
-        InFlightGuard guard(m_inFlight);
+    m_inFlight.store(true);
+    NativeSlotTask task = [this, ticket = std::move(ticket)]() mutable {
         core::ApplyTattooResult result = std::unexpected(operationError(
             core::ServiceErrorCode::applyFailed,
             "Tattoo apply failed."));
@@ -632,7 +728,12 @@ void NativeSlotWorkflowRuntime::scheduleApply(SlotApplyTicket ticket) {
             result = m_apply(ticket.request);
         } catch (...) {
         }
+        if (m_applyHasLatent && m_applyHasLatent()) {
+            scheduleApplyLatentPoll(std::move(ticket), 0);
+            return;
+        }
         m_model.completeApply(ticket.generation, std::move(result));
+        m_inFlight.store(false);
     };
 
     try {
@@ -643,6 +744,54 @@ void NativeSlotWorkflowRuntime::scheduleApply(SlotApplyTicket ticket) {
             std::unexpected(operationError(
                 core::ServiceErrorCode::applyFailed,
                 "Failed to schedule tattoo apply.")));
+        m_inFlight.store(false);
+    }
+}
+
+void NativeSlotWorkflowRuntime::scheduleApplyLatentPoll(
+    SlotApplyTicket ticket, int attempt) {
+    NativeSlotTask task = [this, ticket = std::move(ticket), attempt]() mutable {
+        if (!m_applyPollLatent) {
+            m_model.completeApply(
+                ticket.generation,
+                std::unexpected(operationError(
+                    core::ServiceErrorCode::applyFailed,
+                    "Queued tattoo apply cannot be polled.")));
+            m_inFlight.store(false);
+            return;
+        }
+        std::optional<core::ApplyTattooResult> polled;
+        try {
+            polled = m_applyPollLatent();
+        } catch (...) {
+            polled = std::unexpected(operationError(
+                core::ServiceErrorCode::applyFailed,
+                "Queued tattoo apply poll failed."));
+        }
+        if (!polled) {
+            if (attempt + 1 >= 30) {
+                m_model.completeApply(
+                    ticket.generation,
+                    std::unexpected(operationError(
+                        core::ServiceErrorCode::applyFailed,
+                        "Queued tattoo add did not appear before synchronize")));
+                m_inFlight.store(false);
+                return;
+            }
+            scheduleApplyLatentPoll(std::move(ticket), attempt + 1);
+            return;
+        }
+        m_model.completeApply(ticket.generation, std::move(*polled));
+        m_inFlight.store(false);
+    };
+    try {
+        m_scheduler(std::move(task));
+    } catch (...) {
+        m_model.completeApply(
+            ticket.generation,
+            std::unexpected(operationError(
+                core::ServiceErrorCode::applyFailed,
+                "Failed to schedule queued tattoo apply poll.")));
         m_inFlight.store(false);
     }
 }
@@ -862,23 +1011,30 @@ void NativeSlotWorkflowRuntime::scheduleTattooLoadoutActor(
     TattooLoadoutActorTicket ticket) {
     const auto generation = ticket.targetGeneration;
     const auto operation = ticket.operation;
-    NativeSlotTask task = [this, ticket = std::move(ticket)] {
-        InFlightGuard guard(m_inFlight);
+    const bool mayLatentRestore =
+        operation == TattooLoadoutActorOperation::restore ||
+        operation == TattooLoadoutActorOperation::retrySynchronization;
+    if (mayLatentRestore) m_inFlight.store(true);
+    NativeSlotTask task = [this, ticket = std::move(ticket), mayLatentRestore]() mutable {
+        std::optional<InFlightGuard> guard;
+        if (!mayLatentRestore) guard.emplace(m_inFlight);
         const auto error = core::ServiceError{
             .code = core::ServiceErrorCode::applyFailed,
             .message = "Tattoo loadout Actor operation failed.",
         };
-        const std::scoped_lock lock(m_tattooLoadoutCompletionMutex);
         try {
             switch (ticket.operation) {
-            case TattooLoadoutActorOperation::capture:
+            case TattooLoadoutActorOperation::capture: {
+                const std::scoped_lock lock(m_tattooLoadoutCompletionMutex);
                 m_tattooLoadoutCaptureCompletions.emplace_back(
                     ticket.targetGeneration,
                     m_tattooLoadoutCaptureOperation ?
                         m_tattooLoadoutCaptureOperation({ticket.actorFormId}) :
                         core::CaptureTattooLoadoutResult(std::unexpected(error)));
                 return;
-            case TattooLoadoutActorOperation::preview:
+            }
+            case TattooLoadoutActorOperation::preview: {
+                const std::scoped_lock lock(m_tattooLoadoutCompletionMutex);
                 m_tattooLoadoutPreviewCompletions.emplace_back(
                     ticket.targetGeneration,
                     m_tattooLoadoutPreviewOperation && ticket.loadout ?
@@ -886,24 +1042,43 @@ void NativeSlotWorkflowRuntime::scheduleTattooLoadoutActor(
                             {ticket.actorFormId, *ticket.loadout}) :
                         core::PreviewTattooLoadoutResult(std::unexpected(error)));
                 return;
-            case TattooLoadoutActorOperation::restore:
+            }
+            case TattooLoadoutActorOperation::restore: {
+                core::RestoreTattooLoadoutResult result = std::unexpected(error);
+                if (m_tattooLoadoutRestoreOperation && ticket.loadout) {
+                    result = m_tattooLoadoutRestoreOperation(
+                        {ticket.actorFormId, *ticket.loadout, ticket.approvedPlan});
+                }
+                if (m_loadoutHasLatent && m_loadoutHasLatent()) {
+                    scheduleTattooLoadoutLatentPoll(std::move(ticket), 0);
+                    return;
+                }
+                const std::scoped_lock lock(m_tattooLoadoutCompletionMutex);
                 m_tattooLoadoutRestoreCompletions.emplace_back(
-                    ticket.targetGeneration,
-                    m_tattooLoadoutRestoreOperation && ticket.loadout ?
-                        m_tattooLoadoutRestoreOperation(
-                            {ticket.actorFormId, *ticket.loadout, ticket.approvedPlan}) :
-                        core::RestoreTattooLoadoutResult(std::unexpected(error)));
-                return;
-            case TattooLoadoutActorOperation::retrySynchronization:
-                m_tattooLoadoutRestoreCompletions.emplace_back(
-                    ticket.targetGeneration,
-                    m_tattooLoadoutRetryOperation && ticket.retryId ?
-                        m_tattooLoadoutRetryOperation(
-                            {ticket.actorFormId, *ticket.retryId}) :
-                        core::RestoreTattooLoadoutResult(std::unexpected(error)));
+                    ticket.targetGeneration, std::move(result));
+                m_inFlight.store(false);
                 return;
             }
+            case TattooLoadoutActorOperation::retrySynchronization: {
+                core::RestoreTattooLoadoutResult result = std::unexpected(error);
+                if (m_tattooLoadoutRetryOperation && ticket.retryId) {
+                    result = m_tattooLoadoutRetryOperation(
+                        {ticket.actorFormId, *ticket.retryId});
+                }
+                // Retry may start a v2 latent rollback wait; poll like restore.
+                if (m_loadoutHasLatent && m_loadoutHasLatent()) {
+                    scheduleTattooLoadoutLatentPoll(std::move(ticket), 0);
+                    return;
+                }
+                const std::scoped_lock lock(m_tattooLoadoutCompletionMutex);
+                m_tattooLoadoutRestoreCompletions.emplace_back(
+                    ticket.targetGeneration, std::move(result));
+                m_inFlight.store(false);
+                return;
+            }
+            }
         } catch (...) {
+            const std::scoped_lock lock(m_tattooLoadoutCompletionMutex);
             switch (ticket.operation) {
             case TattooLoadoutActorOperation::capture:
                 m_tattooLoadoutCaptureCompletions.emplace_back(
@@ -920,6 +1095,7 @@ void NativeSlotWorkflowRuntime::scheduleTattooLoadoutActor(
                 m_tattooLoadoutRestoreCompletions.emplace_back(
                     ticket.targetGeneration,
                     std::unexpected(error));
+                m_inFlight.store(false);
                 break;
             }
         }
@@ -944,6 +1120,70 @@ void NativeSlotWorkflowRuntime::scheduleTattooLoadoutActor(
                     generation, std::unexpected(error));
             }
         }
+        m_inFlight.store(false);
+    }
+}
+
+void NativeSlotWorkflowRuntime::scheduleTattooLoadoutLatentPoll(
+    TattooLoadoutActorTicket ticket, int attempt) {
+    NativeSlotTask task = [this, ticket = std::move(ticket), attempt]() mutable {
+        if (!m_loadoutPollLatent) {
+            const std::scoped_lock lock(m_tattooLoadoutCompletionMutex);
+            m_tattooLoadoutRestoreCompletions.emplace_back(
+                ticket.targetGeneration,
+                std::unexpected(core::ServiceError{
+                    .code = core::ServiceErrorCode::applyFailed,
+                    .message = "Queued loadout restore cannot be polled.",
+                    .mutationSideEffect = core::MutationSideEffect::mayHaveOccurred,
+                }));
+            m_inFlight.store(false);
+            return;
+        }
+        std::optional<core::RestoreTattooLoadoutResult> polled;
+        try {
+            polled = m_loadoutPollLatent();
+        } catch (...) {
+            polled = std::unexpected(core::ServiceError{
+                .code = core::ServiceErrorCode::applyFailed,
+                .message = "Queued loadout restore poll failed.",
+                .mutationSideEffect = core::MutationSideEffect::mayHaveOccurred,
+            });
+        }
+        if (!polled) {
+            if (attempt + 1 >= 30) {
+                const std::scoped_lock lock(m_tattooLoadoutCompletionMutex);
+                m_tattooLoadoutRestoreCompletions.emplace_back(
+                    ticket.targetGeneration,
+                    std::unexpected(core::ServiceError{
+                        .code = core::ServiceErrorCode::applyFailed,
+                        .message =
+                            "Queued tattoo add did not appear in slot during loadout restore",
+                        .mutationSideEffect = core::MutationSideEffect::mayHaveOccurred,
+                    }));
+                m_inFlight.store(false);
+                return;
+            }
+            scheduleTattooLoadoutLatentPoll(std::move(ticket), attempt + 1);
+            return;
+        }
+        {
+            const std::scoped_lock lock(m_tattooLoadoutCompletionMutex);
+            m_tattooLoadoutRestoreCompletions.emplace_back(
+                ticket.targetGeneration, std::move(*polled));
+        }
+        m_inFlight.store(false);
+    };
+    try {
+        m_scheduler(std::move(task));
+    } catch (...) {
+        const std::scoped_lock lock(m_tattooLoadoutCompletionMutex);
+        m_tattooLoadoutRestoreCompletions.emplace_back(
+            ticket.targetGeneration,
+            std::unexpected(core::ServiceError{
+                .code = core::ServiceErrorCode::applyFailed,
+                .message = "Failed to schedule queued loadout restore poll.",
+                .mutationSideEffect = core::MutationSideEffect::mayHaveOccurred,
+            }));
         m_inFlight.store(false);
     }
 }

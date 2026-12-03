@@ -123,7 +123,7 @@ NativeThumbnailLoadResult D3D11NativeThumbnailSource::load(
     try {
         const auto prepareStart = std::chrono::steady_clock::now();
         auto diskThumbnail = m_diskCache
-            ? textures::makeCachedThumbnailDds(resolved->bytes) : std::nullopt;
+            ? textures::makeCachedThumbnailDds(resolved->bytes, m_maxThumbnailSize) : std::nullopt;
         report(NativeThumbnailTimingStage::prepare, prepareStart);
         const auto bytes = diskThumbnail
             ? std::span<const std::uint8_t>(*diskThumbnail)
@@ -173,7 +173,8 @@ NativeThumbnailLoadResult D3D11NativeThumbnailSource::load(const core::TextureRe
         const auto resolved = m_resolver.resolve(resource, m_archiveReader);
         if (!resolved) return std::unexpected(mapResolveError(resolved.error()));
         if (isCurrent && !isCurrent()) return std::unexpected(NativeThumbnailFailure::cancelled);
-        auto thumbnail = m_diskCache ? textures::makeCachedThumbnailDds(resolved->bytes) : std::nullopt;
+        auto thumbnail = m_diskCache
+            ? textures::makeCachedThumbnailDds(resolved->bytes, m_maxThumbnailSize) : std::nullopt;
         std::scoped_lock lock(m_mutex);
         if (isCurrent && !isCurrent()) return std::unexpected(NativeThumbnailFailure::cancelled);
         if (m_revisionCache.revision(resource) != revision) return std::unexpected(NativeThumbnailFailure::cancelled);
@@ -227,7 +228,7 @@ bool D3D11NativeThumbnailSource::prepareDiskCache(std::string_view texturePath) 
     try {
         resolved = m_resolver.resolve(texturePath, m_archiveReader);
         if (!resolved) return false;
-        auto thumbnail = textures::makeCachedThumbnailDds(resolved->bytes);
+        auto thumbnail = textures::makeCachedThumbnailDds(resolved->bytes, m_maxThumbnailSize);
         if (!thumbnail) return false;
         std::scoped_lock lock(m_mutex);
         m_diskCache->store(resolved->normalizedPath, *thumbnail);
@@ -241,6 +242,21 @@ bool D3D11NativeThumbnailSource::prepareDiskCache(std::string_view texturePath) 
 
 std::uintmax_t D3D11NativeThumbnailSource::diskCacheBytes() const {
     return m_cachedDiskBytes.load();
+}
+
+void D3D11NativeThumbnailSource::setThumbnailMaxSize(std::size_t maxThumbnailSize) {
+    if (maxThumbnailSize == 0) return;
+    std::scoped_lock lock(m_mutex);
+    if (m_maxThumbnailSize == maxThumbnailSize) return;
+    m_maxThumbnailSize = maxThumbnailSize;
+    m_manager.setMaxThumbnailSize(maxThumbnailSize);
+    m_manager.clear();
+    m_revisionCache.setMaxThumbnailSize(maxThumbnailSize);
+    if (m_diskCache) m_diskCache->setMaxThumbnailSize(maxThumbnailSize);
+}
+
+std::size_t D3D11NativeThumbnailSource::thumbnailMaxSize() const noexcept {
+    return m_maxThumbnailSize;
 }
 
 bool D3D11NativeThumbnailSource::available() const noexcept {

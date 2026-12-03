@@ -130,8 +130,22 @@ public:
     [[nodiscard]] bool closeCatalogPreview(bool closeMenu);
     void retryCatalogPreview();
     void invalidateCatalogPreview() noexcept;
+    void setApplyLatentHooks(
+        std::function<bool()> hasLatent,
+        std::function<std::optional<core::ApplyTattooResult>()> pollLatent) noexcept;
+    void setLoadoutLatentHooks(
+        std::function<bool()> hasLatent,
+        std::function<std::optional<core::RestoreTattooLoadoutResult>()> pollLatent) noexcept;
+    void setCatalogPreviewEnabled(bool enabled) noexcept;
+    [[nodiscard]] bool catalogPreviewEnabled() const noexcept;
 
 private:
+    void scheduleApplyLatentPoll(SlotApplyTicket ticket, int attempt);
+    void scheduleCatalogPreviewCommitLatentPoll(
+        CatalogPreviewCommit commit,
+        std::uint64_t epoch,
+        int attempt);
+    void scheduleTattooLoadoutLatentPoll(TattooLoadoutActorTicket ticket, int attempt);
     void scheduleActorTarget(ActorTargetResolutionTicket ticket);
     void scheduleNearbyActorScan(NearbyActorScanTicket ticket);
     void scheduleLoadedActorScan(LoadedActorScanTicket ticket);
@@ -205,6 +219,11 @@ private:
     std::vector<std::pair<std::uint64_t, core::RestoreTattooLoadoutResult>>
         m_tattooLoadoutRestoreCompletions;
     std::atomic_bool m_inFlight{false};
+    std::function<bool()> m_applyHasLatent;
+    std::function<std::optional<core::ApplyTattooResult>()> m_applyPollLatent;
+    std::function<bool()> m_loadoutHasLatent;
+    std::function<std::optional<core::RestoreTattooLoadoutResult>()> m_loadoutPollLatent;
+    std::atomic_bool m_catalogPreviewEnabled{true};
 };
 
 }  // namespace stui::native
