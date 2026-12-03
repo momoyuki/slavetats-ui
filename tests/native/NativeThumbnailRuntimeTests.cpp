@@ -318,12 +318,14 @@ void schedulerFailureCompletesRequestAndAllowsQueueProgress() {
     }
 
     const auto failedViews = fixture.runtime->views();
-    expect(failedViews.front().status == NativeThumbnailStatus::broken,
-        "expected scheduler failure to mark first request broken");
+    expect(failedViews.front().status == NativeThumbnailStatus::placeholder,
+        "expected scheduler/queue reject to stay placeholder (cancelled), not sticky broken");
 
     fixture.runtime->pump();
     expect(fixture.scheduled.size() == 1,
-        "expected queue to advance after scheduler failure");
+        "expected cancelled submit to requeue so browsing can retry");
+    expect(fixture.scheduled.front() != nullptr,
+        "expected a retryable task after transient submit failure");
 }
 
 void sourceFailureInTaskCompletesRequestAndAllowsQueueProgress() {
