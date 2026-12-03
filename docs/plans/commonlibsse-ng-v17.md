@@ -8,7 +8,7 @@ This plan is not the SlaveTatsNG interface plan. That one stays on draft PR http
 
 ## Handoff for the local development machine
 
-No self-hosted worker was connected, so this branch is the handoff. Continue from the draft pull request on branch `cursor/commonlibsse-ng-v17-plan-6892`. The pull request URL is filled in after the draft is opened.
+No self-hosted worker was connected, so this branch is the handoff. Continue from draft PR https://github.com/momoyuki/slavetats-ui/pull/29 on branch `cursor/commonlibsse-ng-v17-plan-6892`.
 
 Do not implement yet. The next session should read this file and wait for the owner to say start. When they do, implement on this branch. Do not open a second plan.
 
