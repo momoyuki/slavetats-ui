@@ -14,7 +14,8 @@ namespace stui::textures {
 namespace {
 
 // DDS reserved header words identify our already-framed cache representation.
-constexpr std::array<std::uint8_t, 8> kFramedThumbnailTag{'S', 'T', 'U', 'I', 'T', 'H', '8', 0};
+// Phase 2 bumped v8→v9 with the thumbnail tier so old 192-pixel files never reuse.
+constexpr std::array<std::uint8_t, 8> kFramedThumbnailTag{'S', 'T', 'U', 'I', 'T', 'H', '9', 0};
 
 D3D11Texture::UvBounds finishVisibleBounds(
     std::size_t left, std::size_t top, std::size_t right, std::size_t bottom,
@@ -47,9 +48,9 @@ D3D11Texture::UvBounds finishVisibleBounds(
 }
 
 bool makeBc3Thumbnail(const DirectX::Image& source, DirectX::ScratchImage& thumbnail,
-    D3D11Texture::UvBounds& visibleBounds) {
-    constexpr std::size_t maxThumbnailSize = 192;
+    D3D11Texture::UvBounds& visibleBounds, std::size_t maxThumbnailSize) {
     constexpr std::size_t maxSourcePixels = 4096 * 4096;
+    if (maxThumbnailSize == 0) return false;
     if (source.width <= maxThumbnailSize && source.height <= maxThumbnailSize)
         return false;
     if (source.width == 0 || source.height == 0 ||
@@ -167,9 +168,11 @@ bool makeBc3Thumbnail(const DirectX::Image& source, DirectX::ScratchImage& thumb
 }
 
 bool makeGenericThumbnail(const DirectX::ScratchImage& source,
-    DirectX::ScratchImage& thumbnail, D3D11Texture::UvBounds& visibleBounds) {
+    DirectX::ScratchImage& thumbnail, D3D11Texture::UvBounds& visibleBounds,
+    std::size_t maxThumbnailSize) {
     const auto* first = source.GetImage(0, 0, 0);
-    if (!first || (first->width <= 192 && first->height <= 192)) return false;
+    if (!first || maxThumbnailSize == 0 ||
+        (first->width <= maxThumbnailSize && first->height <= maxThumbnailSize)) return false;
     const auto outputFormat = DirectX::IsSRGB(first->format)
         ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM;
     // Preflight limits source pixels to 16M: at most one 64MiB RGBA scratch.
@@ -194,7 +197,7 @@ bool makeGenericThumbnail(const DirectX::ScratchImage& source,
     const auto cropHeight = std::max<std::size_t>(1,
         static_cast<std::size_t>(crop.bottom * rgba->height) - top);
     const auto longest = std::max(cropWidth, cropHeight);
-    const auto target = std::min<std::size_t>(192, longest);
+    const auto target = std::min(maxThumbnailSize, longest);
     const auto width = std::max<std::size_t>(1, cropWidth * target / longest);
     const auto height = std::max<std::size_t>(1, cropHeight * target / longest);
     if (FAILED(thumbnail.Initialize2D(outputFormat, width, height, 1, 1))) return false;
@@ -233,16 +236,17 @@ bool makeGenericThumbnail(const DirectX::ScratchImage& source,
 }  // namespace
 
 std::optional<std::vector<std::uint8_t>> makeCachedThumbnailDds(
-    std::span<const std::uint8_t> ddsBytes) {
+    std::span<const std::uint8_t> ddsBytes,
+    std::size_t maxThumbnailSize) {
     auto decoded = decodeDds(ddsBytes);
     if (!decoded) return std::nullopt;
     const auto* first = decoded->GetImage(0, 0, 0);
     if (!first) return std::nullopt;
     DirectX::ScratchImage thumbnail;
     D3D11Texture::UvBounds bounds;
-    if (!makeBc3Thumbnail(*first, thumbnail, bounds) &&
-        !makeGenericThumbnail(*decoded, thumbnail, bounds)) {
-        if (first->width <= 192 && first->height <= 192 &&
+    if (!makeBc3Thumbnail(*first, thumbnail, bounds, maxThumbnailSize) &&
+        !makeGenericThumbnail(*decoded, thumbnail, bounds, maxThumbnailSize)) {
+        if (first->width <= maxThumbnailSize && first->height <= maxThumbnailSize &&
             ddsBytes.size() <= 2 * 1024 * 1024)
             return std::vector<std::uint8_t>(ddsBytes.begin(), ddsBytes.end());
         return std::nullopt;
@@ -337,7 +341,8 @@ D3D11Texture::UvBounds visibleBc3AlphaBounds(
 
 D3D11TextureResult uploadDdsTexture(
     ID3D11Device* device,
-    std::span<const std::uint8_t> ddsBytes) {
+    std::span<const std::uint8_t> ddsBytes,
+    std::size_t maxThumbnailSize) {
     if (device == nullptr) {
         return std::unexpected(D3D11TextureError::missingDevice);
     }
@@ -354,9 +359,9 @@ D3D11TextureResult uploadDdsTexture(
     DirectX::ScratchImage thumbnail;
     D3D11Texture::UvBounds reducedBounds;
     const bool reduced = firstImage &&
-        (makeBc3Thumbnail(*firstImage, thumbnail, reducedBounds) ||
-            makeGenericThumbnail(*decoded, thumbnail, reducedBounds));
-    if (!reduced && (metadata.width > 192 || metadata.height > 192))
+        (makeBc3Thumbnail(*firstImage, thumbnail, reducedBounds, maxThumbnailSize) ||
+            makeGenericThumbnail(*decoded, thumbnail, reducedBounds, maxThumbnailSize));
+    if (!reduced && (metadata.width > maxThumbnailSize || metadata.height > maxThumbnailSize))
         return std::unexpected(D3D11TextureError::invalidData);
     const HRESULT result = DirectX::CreateShaderResourceView(
         device,
@@ -388,7 +393,7 @@ D3D11TextureResult uploadDdsTexture(
     constexpr std::size_t maxAlphaAnalysisPixels = 4096 * 4096;
     const bool preframed = ddsBytes.size() >= 40 &&
         std::equal(kFramedThumbnailTag.begin(), kFramedThumbnailTag.end(), ddsBytes.begin() + 32) &&
-        metadata.width <= 192 && metadata.height <= 192 &&
+        metadata.width <= maxThumbnailSize && metadata.height <= maxThumbnailSize &&
         (metadata.format == DXGI_FORMAT_R8G8B8A8_UNORM ||
             metadata.format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB);
     if (!reduced && !preframed && firstImage && firstImage->height > 0 &&

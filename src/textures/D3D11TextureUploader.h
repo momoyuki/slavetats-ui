@@ -38,12 +38,14 @@ struct D3D11Texture {
     std::span<const std::uint8_t> blocks, std::size_t width,
     std::size_t height, std::size_t rowPitch) noexcept;
 [[nodiscard]] std::optional<std::vector<std::uint8_t>> makeCachedThumbnailDds(
-    std::span<const std::uint8_t> ddsBytes);
+    std::span<const std::uint8_t> ddsBytes,
+    std::size_t maxThumbnailSize = 192);
 
 using D3D11TextureResult = std::expected<D3D11Texture, D3D11TextureError>;
 
 [[nodiscard]] D3D11TextureResult uploadDdsTexture(
     ID3D11Device* device,
-    std::span<const std::uint8_t> ddsBytes);
+    std::span<const std::uint8_t> ddsBytes,
+    std::size_t maxThumbnailSize = 192);
 
 }  // namespace stui::textures

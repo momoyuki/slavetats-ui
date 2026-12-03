@@ -136,6 +136,8 @@ public:
     void setLoadoutLatentHooks(
         std::function<bool()> hasLatent,
         std::function<std::optional<core::RestoreTattooLoadoutResult>()> pollLatent) noexcept;
+    void setCatalogPreviewEnabled(bool enabled) noexcept;
+    [[nodiscard]] bool catalogPreviewEnabled() const noexcept;
 
 private:
     void scheduleApplyLatentPoll(SlotApplyTicket ticket, int attempt);
@@ -221,6 +223,7 @@ private:
     std::function<std::optional<core::ApplyTattooResult>()> m_applyPollLatent;
     std::function<bool()> m_loadoutHasLatent;
     std::function<std::optional<core::RestoreTattooLoadoutResult>()> m_loadoutPollLatent;
+    std::atomic_bool m_catalogPreviewEnabled{true};
 };
 
 }  // namespace stui::native

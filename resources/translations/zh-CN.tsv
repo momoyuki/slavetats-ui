@@ -179,6 +179,18 @@ Browser position	浏览器位置
 Left	左
 Right	右
 Could not save the browser position.	无法保存浏览器位置。
+Could not save the live preview setting.	无法保存实时预览设置。
+Live Preview	实时预览
+Tattoos per row	每行纹身数
+Could not save the tattoos per row setting.	无法保存每行纹身数设置。
+Thumbnail size	缩略图尺寸
+Automatic	自动
+Could not save the thumbnail size setting.	无法保存缩略图尺寸设置。
+Thumbnail size follows the game resolution and tattoos per row. Choose Automatic, or pick a size from 64 to 512 in 64-pixel steps. Disk cache limit is automatic up to 1024 MiB, or set manually up to 4096 MiB. Use Build Thumbnail Cache to rebuild; Clear Thumbnail Cache resets files.	缩略图尺寸随游戏分辨率与每行纹身数变化。可选择自动，或以64为步进在64–512间指定。磁盘缓存自动上限1024MiB，手动最高4096MiB。重建请用构建缓存，重置请用清除缓存。
+Thumbnail disk cache limit: %u MiB (automatic)	缩略图磁盘缓存上限：%u MiB（自动）
+Could not apply or save the automatic disk cache limit.	无法应用或保存自动磁盘缓存上限。
+Could not apply or save the disk cache limit.	无法应用或保存磁盘缓存上限。
+Could not save the disk cache limit.	无法保存磁盘缓存上限。
 Opening frame X offset (Left)	打开框X偏移(左)
 Opening frame X offset (Right)	打开框X偏移(右)
 Could not save the initial camera position.	无法保存初始相机位置。

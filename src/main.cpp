@@ -24,7 +24,10 @@
 #include "runtime/LanguageSetting.h"
 #include "runtime/MenuSideSetting.h"
 #include "runtime/ThumbnailCacheSetting.h"
+#include "runtime/ThumbnailTierSetting.h"
+#include "runtime/TattoosPerRowSetting.h"
 #include "runtime/ThumbnailBackgroundSetting.h"
+#include "runtime/LivePreviewSetting.h"
 #include "native/BrowserCameraPreferenceStore.h"
 #include "runtime/PluginConfigFile.h"
 #include "runtime/FavoriteStore.h"
@@ -240,7 +243,10 @@ std::unique_ptr<runtime::HotkeyBinding> g_hotkeyBinding;
 std::unique_ptr<runtime::LanguageSetting> g_languageSetting;
 std::unique_ptr<runtime::MenuSideSetting> g_menuSideSetting;
 std::unique_ptr<runtime::ThumbnailCacheSetting> g_thumbnailCacheSetting;
+std::unique_ptr<runtime::ThumbnailTierSetting> g_thumbnailTierSetting;
+std::unique_ptr<runtime::TattoosPerRowSetting> g_tattoosPerRowSetting;
 std::unique_ptr<runtime::ThumbnailBackgroundSetting> g_thumbnailBackgroundSetting;
+std::unique_ptr<runtime::LivePreviewSetting> g_livePreviewSetting;
 std::shared_ptr<native::BrowserCameraPreferenceStore> g_browserCameraPreferences;
 SKSEMenuFramework::Model::InputEvent* g_hotkeyInputEvent{};
 SKSEMenuFramework::Model::Event* g_menuLifecycleEvent{};
@@ -561,11 +567,23 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse) {
     }
     g_thumbnailCacheSetting = std::make_unique<runtime::ThumbnailCacheSetting>(g_pluginConfig);
     if (!g_thumbnailCacheSetting->load()) {
-        logger::warn("SlaveTatsUI: invalid/unavailable thumbnail disk cache setting; using 256 MiB");
+        logger::warn("SlaveTatsUI: invalid/unavailable thumbnail disk cache setting; using automatic");
+    }
+    g_thumbnailTierSetting = std::make_unique<runtime::ThumbnailTierSetting>(g_pluginConfig);
+    if (!g_thumbnailTierSetting->load()) {
+        logger::warn("SlaveTatsUI: invalid/unavailable thumbnail tier setting; using automatic");
+    }
+    g_tattoosPerRowSetting = std::make_unique<runtime::TattoosPerRowSetting>(g_pluginConfig);
+    if (!g_tattoosPerRowSetting->load()) {
+        logger::warn("SlaveTatsUI: invalid/unavailable tattoos per row setting; using 4");
     }
     g_thumbnailBackgroundSetting = std::make_unique<runtime::ThumbnailBackgroundSetting>(g_pluginConfig);
     if (!g_thumbnailBackgroundSetting->load())
         logger::warn("SlaveTatsUI: invalid/unavailable thumbnail background; using black");
+    g_livePreviewSetting = std::make_unique<runtime::LivePreviewSetting>(g_pluginConfig);
+    if (!g_livePreviewSetting->load())
+        logger::warn("SlaveTatsUI: invalid/unavailable live preview setting; leaving enabled");
+    g_nativeSlotWorkflowRuntime.setCatalogPreviewEnabled(g_livePreviewSetting->enabled());
     g_browserCameraPreferences = std::make_shared<native::BrowserCameraPreferenceStore>(g_pluginConfig);
     if (!g_browserCameraPreferences->load())
         logger::warn("SlaveTatsUI: invalid/unavailable saved Player views; using initial framing for invalid sides");
@@ -612,7 +630,10 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse) {
             [&menu] { menu.close(); },
             g_menuSideSetting.get(),
             [] { return g_browserCameraPort.currentPan(); },
-            g_thumbnailBackgroundSetting.get());
+            g_thumbnailBackgroundSetting.get(),
+            g_tattoosPerRowSetting.get(),
+            g_thumbnailTierSetting.get(),
+            g_thumbnailCacheSetting.get());
     }, [] {
         return native::OfficialMenuFrameworkAdapter::renderLauncher(
             *g_hotkeyBinding, *g_menuSideSetting, *g_thumbnailCacheSetting, *g_nativeThumbnailRuntime,
@@ -622,7 +643,9 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse) {
                 });
                 if (!cleared) logger::warn("SlaveTatsUI: failed to clear saved Player browser views");
                 return cleared;
-            }, g_languageSetting.get());
+            }, g_languageSetting.get(), g_tattoosPerRowSetting.get(),
+            g_thumbnailTierSetting.get(), g_livePreviewSetting.get(),
+            &g_nativeSlotWorkflowRuntime);
     });
     nativeMenu.setOpenGuard([] {
         auto* ui = RE::UI::GetSingleton();
