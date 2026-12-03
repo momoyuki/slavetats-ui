@@ -233,8 +233,9 @@ bool D3D11NativeThumbnailSource::prepareDiskCache(std::string_view texturePath) 
         std::scoped_lock lock(m_mutex);
         m_diskCache->store(resolved->normalizedPath, *thumbnail);
         m_cachedDiskBytes.store(m_diskCache->bytes());
-        const auto stored = m_diskCache->load(resolved->normalizedPath);
-        return stored && textures::decodeDds(*stored).has_value();
+        // Freshly encoded DDS is already valid; skip a second load+decode.
+        // Corrupt-cache regeneration stays on the load-before-resolve path above.
+        return true;
     } catch (...) {
         return false;
     }

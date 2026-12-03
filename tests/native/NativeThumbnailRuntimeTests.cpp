@@ -366,13 +366,41 @@ void buildsDiskCacheOneEntryPerPump() {
         "second entry should schedule after first completes");
     fixture.scheduled.back()();
     const auto status = fixture.runtime->diskCacheBuildStatus();
-    expect(status.completed == 2 && !status.active && status.failed == 0,
+    expect(status.completed == 2 && !status.active && status.failed == 0 &&
+            !status.cancelled,
         "build should report completed progress");
     expect(fixture.source->preparedPaths ==
             std::vector<std::string>{"a.dds", "b\\part.dds"},
         "build should process each unique path once");
     expect(fixture.runtime->diskCacheBytes() == 65536,
         "runtime should expose disk usage");
+}
+
+void cancelDiskCacheBuildStopsQueueAndUnlocksControls() {
+    RuntimeFixture fixture;
+    fixture.runtime->startDiskCacheBuild({"a.dds", "b.dds", "c.dds"});
+    expect(fixture.runtime->diskCacheBuildStatus().active,
+        "build should start for cancel fixture");
+    expect(!fixture.runtime->requestDiskCacheLimit(128),
+        "active build must keep locking limit changes");
+    fixture.runtime->pumpDiskCacheBuild();
+    expect(fixture.scheduled.size() == 1, "cancel fixture should schedule first path");
+    fixture.runtime->cancelDiskCacheBuild();
+    const auto cancelled = fixture.runtime->diskCacheBuildStatus();
+    expect(!cancelled.active && cancelled.cancelled && cancelled.total == 3 &&
+            cancelled.completed == 0,
+        "cancel should stop the build without counting unfinished work");
+    fixture.scheduled.front()();
+    expect(fixture.source->preparedPaths.empty(),
+        "in-flight work from a cancelled generation must not mutate progress");
+    expect(fixture.runtime->requestDiskCacheLimit(128),
+        "cancel must unlock size and limit controls");
+    fixture.scheduled.back()();
+    expect(fixture.runtime->diskCacheLimitMiB() == 128,
+        "limit change after cancel should apply");
+    fixture.runtime->pumpDiskCacheBuild();
+    expect(fixture.scheduled.size() == 2,
+        "cancelled build must not schedule further prepare work");
 }
 
 void clearDiskCacheRunsAfterRenderCallback() {
@@ -556,6 +584,8 @@ int main() {
         "source failure in task completes request and allows queue progress",
         sourceFailureInTaskCompletesRequestAndAllowsQueueProgress);
     failures += run("builds disk cache one entry per pump", buildsDiskCacheOneEntryPerPump);
+    failures += run("cancel disk cache build stops queue and unlocks controls",
+        cancelDiskCacheBuildStopsQueueAndUnlocksControls);
     failures += run("clear disk cache runs after render callback", clearDiskCacheRunsAfterRenderCallback);
     failures += run("clear disk cache reports scheduler and source failures",
         clearDiskCacheReportsSchedulerAndSourceFailures);

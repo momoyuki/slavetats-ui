@@ -3081,9 +3081,19 @@ bool OfficialMenuFrameworkAdapter::renderLauncher(
             ui::TextUnformatted(tr("Could not save the live preview setting."));
         }
     }
+    // Cache build / clear / limit share one exclusive lane. Lock size and limit
+    // controls while any of them is busy so Cancel can unlock a mid-build change.
+    thumbnails.pumpDiskCacheBuild();
+    auto buildStatus = thumbnails.diskCacheBuildStatus();
+    auto clearState = thumbnails.diskCacheClearState();
+    auto limitState = thumbnails.diskCacheLimitState();
+    const bool cacheOpsBusy = buildStatus.active ||
+        clearState == ThumbnailCacheClearState::pending ||
+        limitState == ThumbnailCacheClearState::pending;
     if (tattoosPerRow) {
         static bool tattoosPerRowSaveFailed = false;
         int count = static_cast<int>(tattoosPerRow->count());
+        ImGuiMCP::BeginDisabled(cacheOpsBusy);
         if (ui::SliderInt(
                 "Tattoos per row",
                 &count,
@@ -3092,6 +3102,7 @@ bool OfficialMenuFrameworkAdapter::renderLauncher(
             tattoosPerRowSaveFailed =
                 !tattoosPerRow->select(static_cast<std::uint32_t>(count));
         }
+        ImGuiMCP::EndDisabled();
         if (tattoosPerRowSaveFailed) {
             ui::TextUnformatted(tr("Could not save the tattoos per row setting."));
         }
@@ -3101,6 +3112,7 @@ bool OfficialMenuFrameworkAdapter::renderLauncher(
         static std::string selectedTierLabel;
         if (thumbnailTier->automatic()) selectedTierLabel = tr("Automatic");
         else selectedTierLabel = std::to_string(*thumbnailTier->manualTier());
+        ImGuiMCP::BeginDisabled(cacheOpsBusy);
         if (ui::BeginCombo("Thumbnail size", selectedTierLabel.c_str())) {
             const bool automaticSelected = thumbnailTier->automatic();
             if (ui::Selectable("Automatic", automaticSelected)) {
@@ -3117,12 +3129,13 @@ bool OfficialMenuFrameworkAdapter::renderLauncher(
             }
             ImGuiMCP::EndCombo();
         }
+        ImGuiMCP::EndDisabled();
         if (thumbnailTierSaveFailed) {
             ui::TextUnformatted(tr("Could not save the thumbnail size setting."));
         }
     }
     ui::TextWrapped(
-        "Thumbnail size follows the game resolution and tattoos per row. Choose Automatic, or pick a size from 64 to 512 in 64-pixel steps. Disk cache limit is automatic up to 1024 MiB, or set manually up to 4096 MiB. Use Build Thumbnail Cache to rebuild; Clear Thumbnail Cache resets files.");
+        "Thumbnail size follows the game resolution and tattoos per row. Choose Automatic, or pick a size from 64 to 512 in 64-pixel steps. Disk cache limit is automatic up to 1024 MiB, or set manually up to 4096 MiB. Use Build Thumbnail Cache to rebuild; Cancel stops an in-progress build so you can change size; Clear Thumbnail Cache resets files.");
     static bool cameraOffsetSaveFailed = false;
     for (const auto side : {runtime::MenuSide::left, runtime::MenuSide::right}) {
         float offset = menuSide.initialCameraOffset(side);
@@ -3162,12 +3175,19 @@ bool OfficialMenuFrameworkAdapter::renderLauncher(
     }
     // Keep Build Thumbnail Cache aligned with the size the browser will ask for.
     // Recompute only when the viewport, per-row count, tier choice, or library size changes.
+    // Avoid querying the full catalog path list every frame — that stalls the menu.
+    static std::size_t cachedTextureCount = 0;
+    static bool textureCountKnown = false;
+    auto refreshTextureCount = [&] {
+        cachedTextureCount = catalog.diskCacheBuildPaths().size();
+        textureCountKnown = true;
+        return cachedTextureCount;
+    };
     if (const auto* viewport = ImGuiMCP::GetMainViewport()) {
         const auto panel = calculateFoundationLayout(
             {viewport->Pos.x, viewport->Pos.y},
             {viewport->Size.x, viewport->Size.y},
             menuSide.side());
-        const auto textureCount = catalog.diskCacheBuildPaths().size();
         const auto perRow = tattoosPerRow
             ? tattoosPerRow->count()
             : runtime::TattoosPerRowSetting::defaultCount;
@@ -3176,22 +3196,22 @@ bool OfficialMenuFrameworkAdapter::renderLauncher(
         static float lastPanelHeight = -1.0F;
         static std::uint32_t lastPerRow = 0;
         static std::optional<std::uint32_t> lastManual;
-        static std::size_t lastTextureCount = static_cast<std::size_t>(-1);
-        const bool inputsChanged = lastPanelWidth != panel.size.width ||
+        const bool structuralChanged = lastPanelWidth != panel.size.width ||
             lastPanelHeight != panel.size.height || lastPerRow != perRow ||
-            lastManual != manual || lastTextureCount != textureCount;
-        if (inputsChanged) {
+            lastManual != manual;
+        if (!cacheOpsBusy && (structuralChanged || !textureCountKnown)) {
             lastPanelWidth = panel.size.width;
             lastPanelHeight = panel.size.height;
             lastPerRow = perRow;
             lastManual = manual;
-            lastTextureCount = textureCount;
+            const auto textureCount = refreshTextureCount();
             (void)resolveAndApplyThumbnailTier(
                 thumbnails, &cacheSetting, thumbnailTier, tattoosPerRow, textureCount,
                 panel.size.width, panel.size.height);
+            // Tier/limit apply may have started a pending limit task.
+            limitState = thumbnails.diskCacheLimitState();
         }
     }
-    auto limitState = thumbnails.diskCacheLimitState();
     const auto appliedLimit = thumbnails.diskCacheLimitMiB();
     static bool cacheLimitSaveFailed = false;
     static std::string cacheLimitLabel;
@@ -3220,12 +3240,13 @@ bool OfficialMenuFrameworkAdapter::renderLauncher(
                 {viewport->Pos.x, viewport->Pos.y},
                 {viewport->Size.x, viewport->Size.y},
                 menuSide.side());
-            const auto textureCount = catalog.diskCacheBuildPaths().size();
+            const auto textureCount = refreshTextureCount();
             (void)resolveAndApplyThumbnailTier(
                 thumbnails, &cacheSetting, thumbnailTier, tattoosPerRow, textureCount,
                 panel.size.width, panel.size.height);
         }
     };
+    ImGuiMCP::BeginDisabled(cacheOpsBusy);
     if (ui::BeginCombo("Thumbnail disk cache limit", cacheLimitLabel.c_str())) {
         const bool automaticSelected = cacheSetting.automatic();
         if (ui::Selectable("Automatic", automaticSelected)) {
@@ -3252,6 +3273,7 @@ bool OfficialMenuFrameworkAdapter::renderLauncher(
         }
         ImGuiMCP::EndCombo();
     }
+    ImGuiMCP::EndDisabled();
     if (cacheLimitSaveFailed) {
         ui::TextUnformatted(tr("Could not save the disk cache limit."));
     }
@@ -3260,23 +3282,28 @@ bool OfficialMenuFrameworkAdapter::renderLauncher(
     else if (limitState == ThumbnailCacheClearState::failed)
         ui::TextUnformatted(tr("Could not apply or save the disk cache limit."));
     static bool cacheBuildUnavailable = false;
-    auto buildStatus = thumbnails.diskCacheBuildStatus();
-    auto clearState = thumbnails.diskCacheClearState();
-    if (!buildStatus.active && clearState != ThumbnailCacheClearState::pending &&
-        limitState != ThumbnailCacheClearState::pending &&
-        ui::Button("Build Thumbnail Cache")) {
+    if (!cacheOpsBusy && ui::Button("Build Thumbnail Cache")) {
         auto paths = catalog.diskCacheBuildPaths();
+        cachedTextureCount = paths.size();
+        textureCountKnown = true;
         cacheBuildUnavailable = paths.empty();
         if (!cacheBuildUnavailable) {
             thumbnails.startDiskCacheBuild(std::move(paths));
             buildStatus = thumbnails.diskCacheBuildStatus();
         }
     }
-    thumbnails.pumpDiskCacheBuild();
     if (buildStatus.active) {
         ui::Text("Building Thumbnail Cache: %zu / %zu", buildStatus.completed,
             buildStatus.total);
         ui::TextUnformatted(tr("Please keep this menu open until the build is complete."));
+        if (ui::Button("Cancel Thumbnail Cache Build")) {
+            thumbnails.cancelDiskCacheBuild();
+            buildStatus = thumbnails.diskCacheBuildStatus();
+        }
+    } else if (buildStatus.cancelled) {
+        ui::Text("Thumbnail Cache build cancelled: %zu / %zu",
+            buildStatus.completed, buildStatus.total);
+        ui::TextUnformatted(tr("Size and cache controls are unlocked. Build again after changing settings."));
     } else if (buildStatus.total > 0) {
         if (buildStatus.failed == 0)
             ui::TextUnformatted(tr("Thumbnail Cache ready. You can open the Tattoo Browser."));
@@ -3289,13 +3316,24 @@ bool OfficialMenuFrameworkAdapter::renderLauncher(
     ui::Text("Thumbnail Cache: %.1f / %u MiB used",
         static_cast<double>(thumbnails.diskCacheBytes()) / (1024.0 * 1024.0),
         thumbnails.diskCacheLimitMiB());
-    if (!buildStatus.active && clearState != ThumbnailCacheClearState::pending &&
-        limitState != ThumbnailCacheClearState::pending &&
-        ui::Button("Clear Thumbnail Cache")) {
-        if (!thumbnails.requestDiskCacheClear())
-            clearState = ThumbnailCacheClearState::failed;
-        else
-            clearState = thumbnails.diskCacheClearState();
+    const bool opsBusyAfterBuild = buildStatus.active ||
+        clearState == ThumbnailCacheClearState::pending ||
+        limitState == ThumbnailCacheClearState::pending;
+    if (!opsBusyAfterBuild && ui::Button("Clear Thumbnail Cache"))
+        ui::OpenPopup("Clear Thumbnail Cache?");
+    if (ui::BeginPopupModal("Clear Thumbnail Cache?")) {
+        ui::TextWrapped(
+            "Remove all cached thumbnail files from disk and clear in-memory thumbnails? Source tattoos are not deleted.");
+        if (ui::Button("Clear Cache")) {
+            if (!thumbnails.requestDiskCacheClear())
+                clearState = ThumbnailCacheClearState::failed;
+            else
+                clearState = thumbnails.diskCacheClearState();
+            ImGuiMCP::CloseCurrentPopup();
+        }
+        ImGuiMCP::SameLine();
+        if (ui::Button("Keep Cache")) ImGuiMCP::CloseCurrentPopup();
+        ImGuiMCP::EndPopup();
     }
     if (clearState == ThumbnailCacheClearState::pending)
         ui::TextUnformatted(tr("Clearing thumbnail cache..."));
