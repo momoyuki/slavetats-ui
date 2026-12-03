@@ -6,6 +6,7 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <cstdint>
@@ -433,6 +434,36 @@ void prebuildWritesDiskWithoutUploadingGpuTexture() {
         "second prebuild should reuse disk entry");
 }
 
+void prepareAbortsStoreWhenTierChangesMidFlight() {
+    TemporaryDirectory directory;
+    const auto device = createDevice();
+    const auto dds = makeLargeBc3Dds();
+    std::promise<void> entered;
+    std::promise<void> release;
+    auto ready = entered.get_future();
+    auto gate = release.get_future().share();
+    std::atomic_bool blockOnce{true};
+    D3D11NativeThumbnailSource source(directory.path() / "loose", device.Get(),
+        12, 2min, [&](std::string_view) {
+            if (blockOnce.exchange(false)) {
+                entered.set_value();
+                gate.wait();
+            }
+            return TextureBytesResult(dds);
+        }, {}, directory.path() / "cache");
+    auto preparing = std::async(std::launch::async,
+        [&] { return source.prepareDiskCache("Pack/race.dds"); });
+    ready.wait();
+    source.setThumbnailMaxSize(256);
+    release.set_value();
+    expect(!preparing.get(),
+        "tier change mid-prepare must not store under the new cache key");
+    expect(source.diskCacheBytes() == 0,
+        "aborted prepare must leave no cache file for the new tier");
+    expect(source.prepareDiskCache("Pack/race.dds") && source.diskCacheBytes() > 0,
+        "retry after the tier settles should store at the new size");
+}
+
 void prebuildRepairsCorruptDiskEntry() {
     TemporaryDirectory directory;
     const auto device = createDevice();
@@ -685,6 +716,8 @@ int main() {
     failures += run("external identity loads through native source", loadsExternalIdentityThroughNativeSource);
     failures += run("prebuild writes disk without GPU upload",
         prebuildWritesDiskWithoutUploadingGpuTexture);
+    failures += run("prepare aborts store when tier changes mid-flight",
+        prepareAbortsStoreWhenTierChangesMidFlight);
     failures += run("prebuild repairs corrupt disk entry",
         prebuildRepairsCorruptDiskEntry);
     failures += run("reports disk lookup and upload timing",

@@ -3174,9 +3174,11 @@ bool OfficialMenuFrameworkAdapter::renderLauncher(
         }
     }
     // Keep Build Thumbnail Cache aligned with the size the browser will ask for.
-    // Recompute only when the viewport, per-row count, tier choice, or library size changes.
-    // Avoid querying the full catalog path list every frame — that stalls the menu.
+    // Recompute when viewport / per-row / tier changes, or until a non-empty catalog
+    // count is observed (async catalog load can briefly report zero).
+    // Avoid full-catalog path queries every frame once the library size is known.
     static std::size_t cachedTextureCount = 0;
+    static std::size_t lastAppliedTextureCount = static_cast<std::size_t>(-1);
     static bool textureCountKnown = false;
     auto refreshTextureCount = [&] {
         cachedTextureCount = catalog.diskCacheBuildPaths().size();
@@ -3199,17 +3201,23 @@ bool OfficialMenuFrameworkAdapter::renderLauncher(
         const bool structuralChanged = lastPanelWidth != panel.size.width ||
             lastPanelHeight != panel.size.height || lastPerRow != perRow ||
             lastManual != manual;
-        if (!cacheOpsBusy && (structuralChanged || !textureCountKnown)) {
+        // Keep polling while the cached library size is still empty so a late
+        // catalog snapshot can raise the automatic disk limit / tier.
+        const bool awaitingCatalog = !textureCountKnown || cachedTextureCount == 0;
+        if (!cacheOpsBusy && (structuralChanged || awaitingCatalog)) {
             lastPanelWidth = panel.size.width;
             lastPanelHeight = panel.size.height;
             lastPerRow = perRow;
             lastManual = manual;
             const auto textureCount = refreshTextureCount();
-            (void)resolveAndApplyThumbnailTier(
-                thumbnails, &cacheSetting, thumbnailTier, tattoosPerRow, textureCount,
-                panel.size.width, panel.size.height);
-            // Tier/limit apply may have started a pending limit task.
-            limitState = thumbnails.diskCacheLimitState();
+            if (structuralChanged || textureCount != lastAppliedTextureCount) {
+                lastAppliedTextureCount = textureCount;
+                (void)resolveAndApplyThumbnailTier(
+                    thumbnails, &cacheSetting, thumbnailTier, tattoosPerRow, textureCount,
+                    panel.size.width, panel.size.height);
+                // Tier/limit apply may have started a pending limit task.
+                limitState = thumbnails.diskCacheLimitState();
+            }
         }
     }
     const auto appliedLimit = thumbnails.diskCacheLimitMiB();

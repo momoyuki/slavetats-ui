@@ -218,8 +218,10 @@ bool D3D11NativeThumbnailSource::clearDiskCache() {
 
 bool D3D11NativeThumbnailSource::prepareDiskCache(std::string_view texturePath) {
     if (!m_diskCache) return false;
+    std::size_t maxSize = 0;
     {
         std::scoped_lock lock(m_mutex);
+        maxSize = m_maxThumbnailSize;
         if (auto cached = m_diskCache->load(texturePath);
             cached && textures::decodeDds(*cached)) return true;
     }
@@ -228,9 +230,12 @@ bool D3D11NativeThumbnailSource::prepareDiskCache(std::string_view texturePath) 
     try {
         resolved = m_resolver.resolve(texturePath, m_archiveReader);
         if (!resolved) return false;
-        auto thumbnail = textures::makeCachedThumbnailDds(resolved->bytes, m_maxThumbnailSize);
+        // Encode against the size captured at start. If Cancel + a tier change
+        // lands before store, abort so old pixels cannot land under the new key.
+        auto thumbnail = textures::makeCachedThumbnailDds(resolved->bytes, maxSize);
         if (!thumbnail) return false;
         std::scoped_lock lock(m_mutex);
+        if (m_maxThumbnailSize != maxSize) return false;
         m_diskCache->store(resolved->normalizedPath, *thumbnail);
         m_cachedDiskBytes.store(m_diskCache->bytes());
         // Freshly encoded DDS is already valid; skip a second load+decode.
