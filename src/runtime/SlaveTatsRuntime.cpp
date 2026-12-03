@@ -657,6 +657,8 @@ core::ApplyTattooResult SlaveTatsRuntime::applyToSlot(const core::ApplyTattooReq
             .area = areaString,
             .section = request.section,
             .name = request.name,
+            .priorSlotHandle = matchingSlotHandle(
+                actor, areaString, request.slot, request.section, request.name),
         };
         if (request.appearance) {
             const auto prepared = prepareTattooApplyTemplate(tattooHandle, request, {
@@ -1008,10 +1010,24 @@ core::RestoreTattooLoadoutResult SlaveTatsRuntime::restoreLoadout(
     return *step;
 }
 
+void SlaveTatsRuntime::abandonLatentLoadoutWork() {
+    clearPendingRollback();
+    clearPendingLoadoutAdd();
+    if (m_loadoutExecution) m_loadoutExecution->active = false;
+}
+
 core::RestoreTattooLoadoutResult SlaveTatsRuntime::retryLoadoutSynchronization(
     const core::RetryTattooLoadoutSynchronizationRequest& request) {
-    return runtime::retryTattooLoadoutSynchronization(
+    auto result = runtime::retryTattooLoadoutSynchronization(
         request, *this, m_loadoutRetries);
+    if (m_pendingRollback) {
+        // Rollback paused on a v2 queued add; NativeSlotWorkflow keeps polling.
+        return core::TattooLoadoutRestoreResultValue{
+            .actorFormId = request.actorFormId,
+            .state = core::TattooLoadoutRestoreState::success,
+        };
+    }
+    return result;
 }
 
 std::expected<core::TattooLoadoutRollbackSnapshot, core::ServiceError>
@@ -1127,6 +1143,8 @@ std::expected<TattooLoadoutActionProgress, core::ServiceError> SlaveTatsRuntime:
         }
         TattooTemplateAppearanceGuard appearance(
             templateHandle, desired.color, desired.alpha);
+        const auto priorSlotHandle = matchingSlotHandle(
+            actor, area, action.slot, desired.section, desired.name);
         const auto addOutcome = m_adapter.addAndGet(actor, templateHandle, action.slot);
         if (addOutcome.kind == SlaveTatsAddOutcomeKind::failed) {
             return std::unexpected(core::ServiceError{
@@ -1137,22 +1155,26 @@ std::expected<TattooLoadoutActionProgress, core::ServiceError> SlaveTatsRuntime:
         }
         if (addOutcome.kind == SlaveTatsAddOutcomeKind::ready) {
             runtimeHandle = addOutcome.handle;
-        } else if (const auto handle = matchingSlotHandle(
-                       actor, area, action.slot, desired.section, desired.name)) {
-            runtimeHandle = *handle;
         } else {
-            m_pendingLoadoutAdd = PendingLoadoutAdd{
-                .action = action,
-                .area = area,
-                .attempts = 0,
-                .appearanceTattoo = appearance.tattoo(),
-                .appearanceColor = appearance.originalColor(),
-                .appearanceInvertedAlpha = appearance.originalInvertedAlpha(),
-                .ownsApplyAvailablePool = true,
-            };
-            appearance.release();
-            poolGuard.release();
-            return TattooLoadoutActionProgress::waitForQueuedAdd;
+            const auto handle = matchingSlotHandle(
+                actor, area, action.slot, desired.section, desired.name);
+            if (handle && (!priorSlotHandle || *handle != *priorSlotHandle)) {
+                runtimeHandle = *handle;
+            } else {
+                m_pendingLoadoutAdd = PendingLoadoutAdd{
+                    .action = action,
+                    .area = area,
+                    .attempts = 0,
+                    .appearanceTattoo = appearance.tattoo(),
+                    .appearanceColor = appearance.originalColor(),
+                    .appearanceInvertedAlpha = appearance.originalInvertedAlpha(),
+                    .ownsApplyAvailablePool = true,
+                    .priorSlotHandle = priorSlotHandle,
+                };
+                appearance.release();
+                poolGuard.release();
+                return TattooLoadoutActionProgress::waitForQueuedAdd;
+            }
         }
     }
 
@@ -1183,7 +1205,9 @@ SlaveTatsRuntime::resumePausedAction() {
             pending.area.c_str(),
             slot,
             desired.section,
-            desired.name)) {
+            desired.name);
+        handle &&
+        (!pending.priorSlotHandle || *handle != *pending.priorSlotHandle)) {
         auto written = writeLoadoutAppearance(actor, *handle, desired);
         clearPendingLoadoutAdd();
         if (!written) return std::unexpected(std::move(written.error()));
@@ -1588,7 +1612,9 @@ std::optional<core::ApplyTattooResult> SlaveTatsRuntime::pollLatentApply() {
         });
     }
     if (const auto handle = matchingSlotHandle(
-            actor, state.area.c_str(), state.request.slot, state.section, state.name)) {
+            actor, state.area.c_str(), state.request.slot, state.section, state.name);
+        handle &&
+        (!state.priorSlotHandle || *handle != *state.priorSlotHandle)) {
         const auto request = state.request;
         clearLatentApply();
         auto finished = finishApplyAfterAdd(request, actor, handle);

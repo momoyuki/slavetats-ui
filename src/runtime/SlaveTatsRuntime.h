@@ -105,6 +105,8 @@ private:
         int appearanceColor{};
         float appearanceInvertedAlpha{};
         bool ownsApplyAvailablePool{};
+        // Reject the pre-queue occupant when re-applying the same section/name.
+        std::optional<std::int32_t> priorSlotHandle;
     };
 
     struct PendingLoadoutAdd {
@@ -115,6 +117,7 @@ private:
         int appearanceColor{};
         float appearanceInvertedAlpha{};
         bool ownsApplyAvailablePool{};
+        std::optional<std::int32_t> priorSlotHandle;
     };
 
     struct PendingRollback {
@@ -137,6 +140,7 @@ private:
     std::expected<TattooLoadoutActionProgress, core::ServiceError> applyAction(
         const core::TattooLoadoutPlanAction& action) override;
     std::expected<TattooLoadoutActionProgress, core::ServiceError> resumePausedAction() override;
+    void abandonLatentLoadoutWork() override;
     bool synchronize(std::uint32_t actorFormId) override;
     core::TattooLoadoutVerification verifyForward(
         const core::TattooLoadoutPlan& plan) override;

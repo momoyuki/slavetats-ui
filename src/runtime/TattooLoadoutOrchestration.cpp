@@ -181,6 +181,7 @@ core::RestoreTattooLoadoutResult executeTattooLoadout(
             auto rolled = rollbackTattooLoadout(
                 execution.plan, execution.snapshot, backend, retries);
             if (!rolled) {
+                backend.abandonLatentLoadoutWork();
                 return std::unexpected(core::ServiceError{
                     .code = core::ServiceErrorCode::applyFailed,
                     .message = "Queued tattoo add did not appear during loadout rollback",
@@ -192,6 +193,7 @@ core::RestoreTattooLoadoutResult executeTattooLoadout(
         if (*resumed == TattooLoadoutActionProgress::waitForQueuedAdd) {
             // Sync execute cannot wait across frames; callers must use the latent poll path.
             execution.active = false;
+            backend.abandonLatentLoadoutWork();
             return std::unexpected(core::ServiceError{
                 .code = core::ServiceErrorCode::applyFailed,
                 .message = "Queued tattoo add did not appear in slot during loadout restore",
@@ -229,6 +231,8 @@ core::RestoreTattooLoadoutResult retryTattooLoadoutSynchronization(
             auto rolled = rollbackTattooLoadout(
                 context->forwardPlan, context->rollbackSnapshot, backend, retries);
             if (!rolled) {
+                // SlaveTatsRuntime keeps m_pendingRollback for pollLatentLoadoutRestore.
+                // Sync-only backends should override abandonLatentLoadoutWork if needed.
                 return std::unexpected(core::ServiceError{
                     .code = core::ServiceErrorCode::applyFailed,
                     .message = "Queued tattoo add did not appear during loadout rollback",

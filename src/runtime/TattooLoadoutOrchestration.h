@@ -70,6 +70,8 @@ public:
     virtual std::expected<TattooLoadoutActionProgress, core::ServiceError> resumePausedAction() {
         return TattooLoadoutActionProgress::done;
     }
+    // Sync callers that cannot poll must drop any paused rollback/add resources.
+    virtual void abandonLatentLoadoutWork() {}
     virtual bool synchronize(std::uint32_t actorFormId) = 0;
     virtual core::TattooLoadoutVerification verifyForward(
         const core::TattooLoadoutPlan& plan) = 0;
