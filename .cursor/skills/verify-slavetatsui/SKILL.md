@@ -65,7 +65,10 @@ Prefer stable CTest names from `CMakeLists.txt` (`add_test(NAME ...)`). Do not i
 | Slot apply / edit / in-flight guards | `NativeSlotWorkflowModelTests` |
 | Scheduler ordering after close / nearby scan | `NativeSlotWorkflowRuntimeTests` |
 | Catalog click preview + commit | `CatalogPreviewCommitTests` |
-| Stale / foreign applied handle | `AppliedTattooHandleMembershipTests` |
+| Choose NPC / loaded Actor list | `LoadedActorProviderTests` |
+| Crosshair Actor resolve (fail-closed) | `ActorTargetProviderTests` |
+| Stale / foreign applied handle membership | `AppliedTattooHandleMembershipTests` |
+| Stale-handle no-write (companion) | `UpdateTattooAppearanceOrchestrationTests` |
 | Gallery tattoos-per-row setting (NG/per-row branches) | `TattoosPerRowSettingTests` |
 
 ### B. CTest filter or full suite

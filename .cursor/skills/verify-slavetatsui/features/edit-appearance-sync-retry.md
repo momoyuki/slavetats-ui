@@ -11,7 +11,7 @@ After a tattoo is applied, the user edits appearance and Saves. If storage mutat
 ## How to get to it (user POV)
 
 - Open Tattoo Browser, select an occupied SlaveTats slot, edit appearance, choose Save.
-- When sync fails after a successful write, choose Retry / synchronize-only recovery.
+- When sync fails after a successful write, the Menu Framework affordance is a sync-only Retry (for appearance edit sessions the label is **Retry Preview Sync**; slot apply/remove sync failures use **Retry Sync Slot …**). Choose that Retry — it must not rewrite appearance.
 - Automated stand-in: run `UpdateTattooAppearanceOrchestrationTests`.
 
 ## Driving it with Verify-SlaveTatsUI

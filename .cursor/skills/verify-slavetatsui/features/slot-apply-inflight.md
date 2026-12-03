@@ -1,13 +1,13 @@
 # Slot apply and in-flight guards
 
-The user applies, replaces, or removes a tattoo on the current Actor Target. While a mutation is in flight, conflicting actions must stay blocked or queued according to the workflow model.
+The user applies, replaces, or removes a tattoo on the current Actor Target. While a mutation is in flight, conflicting select/apply/replace/remove/target actions are rejected (`isMutationInFlight`); the runtime runs one scheduled mutation at a time rather than queueing competing slot mutations.
 
 ## Sub-features
 
 - `slot-apply` applies a catalog tattoo to an empty SlaveTats slot.
 - `slot-replace` replaces an occupied SlaveTats slot.
 - `slot-remove` removes an occupied SlaveTats slot.
-- `slot-inflight` rejects or defers conflicting edits while a mutation is running.
+- `slot-inflight` rejects conflicting select/apply/replace/remove/target edits while a mutation is running.
 
 ## How to get to it (user POV)
 

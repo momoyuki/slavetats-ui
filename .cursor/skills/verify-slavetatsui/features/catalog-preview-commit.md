@@ -19,8 +19,8 @@ Preconditions:
 
 - Doctor passes for `CatalogPreviewCommitTests`.
 
-- **Commit suite.** Run `.\.cursor\skills\verify-slavetatsui\scripts\Verify-SlaveTatsUI.ps1 -Action drive -Config debug -Test CatalogPreviewCommitTests`. Exit code 0; log includes PASS lines for save-while-paint-in-flight, supersede, and sync-only repeated failure.
-- **Proof.** Retain the evidence log.
+- **Commit suite.** Run `.\.cursor\skills\verify-slavetatsui\scripts\Verify-SlaveTatsUI.ps1 -Action drive -Config debug -Test CatalogPreviewCommitTests`. Exit code 0; log contains the single suite line `PASS catalog preview Save and synchronization barriers` (the suite's internal checks cover save-while-paint-in-flight, supersede, and sync-only repeated failure).
+- **Proof.** Retain the evidence log. Confirm that one PASS line; do not require separate PASS lines per sub-case.
 
 ## Gotchas
 

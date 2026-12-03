@@ -30,6 +30,6 @@ Maintained source for verifying Tattoo Browser behavior. Automated proof uses th
 - [Edit appearance and sync-only retry](./edit-appearance-sync-retry.md) — Save appearance, sync failure disclosure, synchronize-only retry.
 - [Slot apply and in-flight guards](./slot-apply-inflight.md) — apply/replace/remove while mutations are in flight.
 - [Catalog preview commit](./catalog-preview-commit.md) — click-to-preview selection and Save Tattoo commit.
-- [Actor target selection](./actor-target-selection.md) — Player vs explicit NPC targeting without silent Player fallback.
-- [Stale tattoo handle rejection](./stale-handle-rejection.md) — absent and foreign applied handles.
+- [Actor target selection](./actor-target-selection.md) — Player vs Choose NPC / loaded Actor targeting without silent Player fallback.
+- [Stale tattoo handle rejection](./stale-handle-rejection.md) — absent and foreign applied handles (membership + no-write companion).
 - [Gallery tattoos per row](./gallery-tattoos-per-row.md) — configurable gallery density (active on NG / per-row branches).

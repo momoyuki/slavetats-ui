@@ -11,7 +11,7 @@ The browser operates on an explicit Actor Target: the Player or a deliberately c
 ## How to get to it (user POV)
 
 - Open Tattoo Browser on the Player, or choose **Choose NPC** and pick a loaded Actor.
-- Automated stand-ins: `ActorTargetProviderTests`, `NearbyActorProviderTests`, `LoadedActorProviderTests`, plus workflow tests that assert target identity.
+- Automated stand-ins: `LoadedActorProviderTests` (Choose NPC list), `ActorTargetProviderTests` (legacy crosshair resolve), `NearbyActorProviderTests` (nearby scan), plus workflow tests that assert target identity.
 
 ## Driving it with Verify-SlaveTatsUI
 
@@ -19,8 +19,9 @@ Preconditions:
 
 - Doctor passes for the chosen `-Test` binary.
 
-- **Provider identity.** Run `.\.cursor\skills\verify-slavetatsui\scripts\Verify-SlaveTatsUI.ps1 -Action drive -Config debug -Test ActorTargetProviderTests`. Exit code 0 with PASS lines covering explicit target identity.
-- **Nearby / loaded scan.** Drive `NearbyActorProviderTests` and/or `LoadedActorProviderTests` the same way when scan ordering or load-state filtering changed.
+- **Choose NPC list (primary UX).** Run `.\.cursor\skills\verify-slavetatsui\scripts\Verify-SlaveTatsUI.ps1 -Action drive -Config debug -Test LoadedActorProviderTests`. Exit code 0; PASS lines cover sort/dedupe, Player rejection, and follower metadata.
+- **Crosshair resolve.** Drive `ActorTargetProviderTests` the same way when crosshair targeting changed. PASS lines cover loaded resolve and fail-closed rejection without Player substitution.
+- **Nearby scan.** Drive `NearbyActorProviderTests` when nearby scan ordering or load-state filtering changed.
 - **Proof.** Retain evidence logs; note that providers prove targeting rules, not the Menu Framework chooser UI.
 
 ## Gotchas
