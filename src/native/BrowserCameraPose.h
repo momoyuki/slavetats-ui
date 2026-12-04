@@ -70,6 +70,7 @@ struct BrowserCameraFov {
     float tanHalfHeight{0.55F};
 };
 // Pure FOV framing for automatic initial Whole-body composition.
+// `distance` is view-axis depth (along forward), not radial separation.
 struct BrowserCameraFovFraming {
     float distance{};
     float lateral{};
@@ -78,7 +79,7 @@ struct BrowserCameraFovFraming {
 [[nodiscard]] std::optional<BrowserCameraFovFraming> computeBrowserCameraFovFraming(
     BrowserCameraFov fov, float bodyHeight, float zoom, float frameCenterX,
     float bodyFill = 0.85F) noexcept;
-// Keep yaw/pitch; place the camera at FOV distance with side lateral around focus.
+// Keep yaw/pitch; place at view-axis depth with side lateral (not via radial center).
 [[nodiscard]] BrowserCameraView frameBrowserCameraView(
     const BrowserCameraView& view, const CameraVector& focus, float distance,
     float lateral) noexcept;

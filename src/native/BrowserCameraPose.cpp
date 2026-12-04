@@ -251,9 +251,10 @@ std::optional<BrowserCameraFovFraming> computeBrowserCameraFovFraming(
         !std::isfinite(bodyFill) || bodyFill <= 0.0F || bodyFill > 1.0F) {
         return std::nullopt;
     }
+    // View-axis depth so bodyFill matches the vertical frustum at that depth.
     const float distance = bodyHeight * 0.5F / (bodyFill * fov.tanHalfHeight) * zoom;
     if (!std::isfinite(distance) || distance < 5.0F || distance > 5000.0F) return std::nullopt;
-    // frameCenterX 0..1 → screenPosition -1..1; lateral matches centerBrowserCameraView sign.
+    // frameCenterX 0..1 → screenPosition -1..1; lateral is offset at that depth.
     const float screenPosition = frameCenterX * 2.0F - 1.0F;
     const float lateral = screenPosition * fov.tanHalfWidth * distance;
     if (!std::isfinite(lateral)) return std::nullopt;
@@ -268,9 +269,16 @@ BrowserCameraView frameBrowserCameraView(
         !std::isfinite(lateral)) {
         return view;
     }
+    // FOV framing distance is view-axis depth. Do not route through
+    // centerBrowserCameraView, which treats its input as radial separation and
+    // would shrink depth when lateral is non-zero.
     const auto forward = browserCameraForward(view);
+    const CameraVector right{std::cos(view.yaw), -std::sin(view.yaw), 0.0F};
     BrowserCameraView placed = view;
-    for (int i = 0; i < 3; ++i) placed.position[i] = focus[i] - forward[i] * distance;
-    return centerBrowserCameraView(placed, focus, lateral);
+    for (int i = 0; i < 3; ++i) {
+        placed.position[i] = focus[i] - forward[i] * distance - right[i] * lateral;
+    }
+    if (!finiteVector(placed.position)) return view;
+    return placed;
 }
 }  // namespace stui::native

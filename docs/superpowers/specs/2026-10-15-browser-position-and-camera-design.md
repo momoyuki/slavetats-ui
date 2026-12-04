@@ -163,7 +163,8 @@ camera diagnostics before adding explicit goal placement or distance settings.
 Automatic Player Whole-body composition (first open of a menu side with no
 recalled preference) may use a pure FOV helper: live `WorldRootCamera` frustum
 tangents, actor body height from head/feet bones or bounds diameter, and the
-side `frameCenterX` produce distance and lateral offset. Yaw and pitch still
+side `frameCenterX` produce view-axis depth and lateral offset at that depth
+(not a radial separation that later shrinks depth). Yaw and pitch still
 come from the captured opening view. Explicit Center keeps the previous
 distance-preserving ray lateral path. Reset still restores the opening
 snapshot captured before composition. Preference recall still skips automatic

@@ -246,13 +246,41 @@ void fovFramingScalesWithFrustumAndSide() {
     const auto framed = frameBrowserCameraView(view, focus, left->distance, left->lateral);
     expect(framed.yaw == view.yaw && framed.pitch == view.pitch,
         "FOV framing must preserve the captured orientation");
+    const auto forward = browserCameraForward(framed);
+    const CameraVector cameraRight{std::cos(framed.yaw), -std::sin(framed.yaw), 0.0F};
+    float depth = 0.0F;
+    float alongRight = 0.0F;
+    for (int i = 0; i < 3; ++i) {
+        const float delta = focus[i] - framed.position[i];
+        depth += delta * forward[i];
+        alongRight += delta * cameraRight[i];
+    }
+    expect(near(depth, left->distance),
+        "FOV framing must keep view-axis depth equal to body-fill distance");
+    expect(near(alongRight, left->lateral),
+        "FOV framing must keep lateral at the FOV depth, not a shrunk radial depth");
     const float dx = framed.position[0] - focus[0];
     const float dy = framed.position[1] - focus[1];
     const float dz = framed.position[2] - focus[2];
-    expect(near(std::sqrt(dx * dx + dy * dy + dz * dz), left->distance),
-        "framed camera must sit at the FOV distance from focus");
+    const float radial = std::sqrt(dx * dx + dy * dy + dz * dz);
+    expect(near(radial, std::sqrt(left->distance * left->distance +
+            left->lateral * left->lateral)),
+        "radial separation must be hypotenuse of view-axis depth and lateral");
+    expect(radial > left->distance + 1.0F,
+        "non-zero lateral must make radial larger than view-axis depth");
+    const auto wronglyRadial = centerBrowserCameraView(
+        frameBrowserCameraView(view, focus, left->distance, 0.0F), focus, left->lateral);
+    float wrongDepth = 0.0F;
+    for (int i = 0; i < 3; ++i) {
+        wrongDepth += (focus[i] - wronglyRadial.position[i]) * forward[i];
+    }
+    expect(wrongDepth < left->distance - 1.0F,
+        "routing FOV lateral through radial center must shrink view-axis depth");
     expect(framed.position[0] > 0.0F,
         "negative lateral must move the camera right so the actor sits left");
+    // At the kept view-axis depth, frameCenterX maps to the intended screen offset.
+    expect(near(alongRight / (fov.tanHalfWidth * depth), -0.5F),
+        "menu-right first composition must keep actor at frameCenterX 0.25");
     const auto unchanged = frameBrowserCameraView(view, focus,
         std::numeric_limits<float>::quiet_NaN(), 0.0F);
     expect(unchanged == view, "invalid FOV distance must leave the view untouched");
