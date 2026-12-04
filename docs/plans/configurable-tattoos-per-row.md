@@ -1,6 +1,6 @@
 # Plan: configurable tattoos per row
 
-**Status (2026-12-03):** Phase 1 and Phase 2 code landed on `main` through PR #30 (merged with SlaveTatsNG interface v2). Automated unit/ctest coverage exists for the setting, grid metrics, and tier policy. **Remaining:** owner in-game acceptance at 1080p / 1440p / 4K (see [Phase 1 manual test](#phase-1-manual-test)), plus any small follow-ups found against the handoff rules below. Do not treat this file as "not started."
+**Status (2026-12-04):** Phase 1 and Phase 2 code landed on `main` through PR #30 (merged with SlaveTatsNG interface v2), followed by PR #32 (queue-rejection retry fix and spec sync) and PR #33 (Cancel Thumbnail Cache Build, Clear confirmation modal, control locking while busy, and skip of redundant post-store decode). Open PR #35 (`cursor/cache-build-stage-timers-f190`) adds stage timers and sampled SKSE logs for cache-build profiling. Automated unit/ctest coverage exists for the setting, grid metrics, tier policy, and cache build/cancel behavior (66/66 passing). **Remaining:** owner in-game acceptance at 1080p / 1440p / 4K (see [In-game acceptance checklist](#in-game-acceptance-checklist)), plus any small follow-ups found against the handoff rules below. Do not treat this file as "not started."
 
 Read this from the top. Phase 1 is the player setting for how many tattoo cards sit on one row. Phase 2 is the thumbnail-resolution and cache-size work. The owner answered the Phase 2 direction on 2026-11-26. Those answers are in [Handoff](#handoff-for-the-local-development-machine). They override the older "ask first" recommendations later in this file.
 
@@ -12,13 +12,13 @@ Original cloud handoff came from session `bc-6de1b84b-4800-5e13-940b-8aac3d8f835
 
 1. **Match the resolution the game is actually rendering**, when that size can be read. It can. `OfficialMenuFrameworkAdapter::renderFoundation` already reads `ImGui::GetMainViewport()->Size`, and `calculateFoundationLayout` turns that into the browser panel (about 46.6% of the width). Card pixels are that content width divided by the per-row count. This is the game's backbuffer, not a second Windows DPI scale. Keep `dpiScale` at 1 unless a later in-game test shows the swapchain is stretched onto a denser panel and the cards are still soft at a matching tier.
 
-2. **The thumbnail tier stays adjustable.** Auto-select the smallest of 64, 128, 192, 256, 384, and 512 that is at least the current card size. The launcher must still let the player move that tier up or down. Recompute the automatic tier when the viewport size or the per-row count changes, and only when the browser is opened again (`ImGuiCond_Appearing` already applies the panel size then). A manual choice sticks until the player sets it back to automatic.
+2. **The thumbnail tier stays adjustable.** Auto-select the smallest tier from `{64, 128, 192, 256, 320, 384, 448, 512}` (`ThumbnailTierPolicy::tiers`) that is at least the current card size. The launcher must still let the player move that tier up or down (`ThumbnailTierSetting`). Recompute the automatic tier when the viewport size or the per-row count changes, and only when the browser is opened again (`ImGuiCond_Appearing` already applies the panel size then). A manual choice sticks until the player sets it back to automatic.
 
-3. **The disk-cache limit is automatic.** Do not ask the player to pick a MiB value. Set the limit from the active tier and the number of installed tattoo textures. The existing Clear Thumbnail Cache button remains the reset. Large libraries may use more disk. The owner accepts that, because the source tattoos are already large, and wants the work spent on a sensible thumbnail size instead.
+3. **The disk-cache limit is automatic by default.** Do not ask the player to pick a MiB value. Set the limit from the active tier and the number of installed tattoo textures (`ThumbnailCacheSetting` defaults to `automaticSentinel = 0`, capped at `1024` MiB automatically, with manual override still available up to `4096` MiB in `128` MiB steps above `1024`). The existing Clear Thumbnail Cache button (now with confirmation modal via PR #33) remains the reset, and Cancel Thumbnail Cache Build stops an active build cleanly. Large libraries may use more disk. The owner accepts that, because the source tattoos are already large, and wants the work spent on a sensible thumbnail size instead.
 
-4. **Smooth, low-friction browsing wins over maximum sharpness.** If the tier that covers the card cannot keep about one screen of pictures in the current 16 MiB GPU cache, step down one tier instead of growing the files. 384-pixel pictures fit about 28 in that budget, which covers a 4-per-row screen. 512-pixel pictures fit about 16 and are the wrong default when smoothness matters. 1440p with 4 per row is about a 300-pixel card, so 384 is the automatic tier there and about 1,500 square RGBA files need about 844 MiB, which the existing 1024 MiB choice can hold. A 512-pixel library of 1,500 files needs about 1,500 MiB and does not fit today's maximum. In that case step the tier down. Extend `ThumbnailCacheSetting::limitsMiB` only if a tier the player explicitly chose still cannot be stored. Apply the limit through the existing `requestDiskCacheLimit` path, off the render thread.
+4. **Smooth, low-friction browsing wins over maximum sharpness.** If the tier that covers the card cannot keep about one screen of pictures in the current 16 MiB GPU cache, step down one tier instead of growing the files. 384-pixel pictures fit about 28 in that budget, which covers a 4-per-row screen. 512-pixel pictures fit about 16 and are the wrong default when smoothness matters. 1440p with 4 per row is about a 300-pixel card, so 320 or 384 is selected automatically there and about 1,500 square RGBA files stay within the `1024` MiB automatic cap. A 512-pixel library of 1,500 files needs about 1,500 MiB and does not fit the automatic `1024` MiB cap. In that case step the tier down automatically; players who manually pick a larger tier can use the extended manual disk limit (up to `4096` MiB). Apply the limit through the existing `requestDiskCacheLimit` path, off the render thread.
 
-5. **Keep the current stutter rules.** One background worker job at a time. Do not decode on the render thread. Do not rebuild a failed thumbnail on every frame. A tier change uses a new cache key (`thumbnail-v8:` and `STUITH8` both move). Do not reuse a smaller DDS as the new tier.
+5. **Keep the current stutter rules.** One background worker job at a time. Do not decode on the render thread. Do not rebuild a failed thumbnail on every frame. A tier change uses a new cache key (`thumbnail-v9:` with tier in `ThumbnailDiskCache` and `STUITH9` in `D3D11TextureUploader`). Do not reuse a smaller DDS as the new tier. Queue/scheduler submit rejections complete as `cancelled` (retried) rather than sticky `broken` (shipped in PR #32).
 
 6. **Changing tattoos-per-row (or auto tier) must not clear or rebuild the disk cache.** Owner feedback 2026-11-26: keep the old files until the player presses Clear Thumbnail Cache or Build Thumbnail Cache. Browsing continues to preload only the visible cards into the new tier. Do not start a full cache build because the per-row slider moved.
 
@@ -290,26 +290,33 @@ Do these in order. After each step the project should still build. Tests that de
 
 10. **Run the adapter tests and the new setting tests in Debug, then the repo's usual Debug and Release test runs before asking to merge.** `git diff --check` the diff. Why: the layout change is in a file with a lot of UI tests. Running only the new test would miss a broken call to `catalogColumnCount`.
 
-### Phase 1 manual test
+### In-game acceptance checklist
 
-Close and reopen the Tattoo Browser after each resolution change. The panel size is applied when the window appears.
+Phase 1 and Phase 2 shipped together on `main` (PR #30, PR #32, PR #33). Close and reopen the Tattoo Browser after each resolution change. The panel size and automatic thumbnail tier are applied when the window appears.
 
 | Check | Pass looks like |
 | --- | --- |
 | 1080p, 1440p, and 4K | The panel stays on one side. Cards stay inside it. No sideways scrollbar. |
 | 3, 4, 6, and 8 per row at each of those resolutions | The row really has that many cards. The pictures get bigger as the count goes down, not just wider with empty sides. |
 | Default on a config that has no `tattoosPerRow` | 4 cards. The JSON file gains the key only after the control is moved. |
-| Set 6, restart the game | Still 6. Favorites, loadouts, hotkey, and the disk-cache limit are unchanged. |
+| Set 6, restart the game | Still 6. Favorites, loadouts, hotkey, and the disk-cache/tier settings are unchanged. |
 | Put `"tattoosPerRow": 99` in the JSON, start the game | Browser uses 4. The log warns. Other keys remain. |
 | Scroll a large pack at 3 and at 8 | The wheel moves by whole rows. Pictures load as they approach, not all at once. Filter changes return to the top. |
-| Change the count while the browser is open | The grid updates on the next frame and starts at the top. |
+| Change the count while the browser is open | The grid updates on the next frame and starts at the top. Does not wipe or full-rebuild the disk cache. |
 | Narrow the game window, or use 8 on the smallest panel | Cards get very small but the count stays 8. Clicking a card still selects it. |
-| Current Slots | Still four columns. This setting does not change that screen. |
-| Look at a large card | It may look soft. That is the 192-pixel picture being stretched. Do not change the cache during this test. |
+| Current Slots | Still four columns. Per-row count does not change that screen, while thumbnails benefit from the active tier. |
+| Automatic & manual thumbnail tier | At 1080p/1440p/4K with 4 per row, cards look sharp without hitching. Manual tier override sticks across restarts; setting back to Automatic follows viewport + per-row count. |
+| Cancel Build & Clear Confirm | Starting Build locks per-row/tier/limit controls; pressing Cancel stops the build, unlocks controls, and discards stale tier writes. Clear Thumbnail Cache opens a confirmation modal before deleting cached DDS files. |
 
 ## Phase 2 — thumbnail resolution and cache size
 
-**Status: implemented on `feature/configurable-tattoos-per-row` after the owner said start.** The decisions in the [Handoff](#handoff-for-the-local-development-machine) remain the source of truth. This section is the investigation those decisions sit on. Where it still says "recommendation, not a decision", the handoff wins.
+**Status: implemented on `main` (PR #30, PR #32, PR #33).** The decisions in the [Handoff](#handoff-for-the-local-development-machine) and `docs/superpowers/specs/2026-10-15-scrollable-tattoo-grid-design.md` (`Current gallery contract`) are the source of truth. Note on shipped deltas vs. the historical investigation notes below:
+- Shipped tiers are `{64, 128, 192, 256, 320, 384, 448, 512}` (`ThumbnailTierPolicy::tiers`).
+- Shipped cache key & framed header tag moved from `v8`/`STUITH8` to `thumbnail-v9:` + tier and `STUITH9`.
+- `ThumbnailCacheSetting` now defaults to `Automatic (0)` and allows manual overrides up to `4096` MiB (`128` MiB steps above `1024`), while automatic sizing stays capped at `1024` MiB.
+- Queue/scheduler submit rejections now complete as `cancelled` (retried) rather than sticky `broken` (PR #32), and post-store re-decode was removed alongside Cancel Build + Clear Confirm (PR #33).
+
+The subsections below preserve the original investigation and cost tables for reference. Where text below still says "today" or "recommendation, not a decision", the Handoff and shipped deltas above win.
 
 Phase 1 answers "how many cards". Phase 2 answers "how many pixels are stored for each card, and how much disk and GPU memory that costs". They have to be chosen together. A bigger card with a 192-pixel picture looks soft. A sharper picture of every tattoo can miss the disk limit, and scrolling then has to build pictures on the fly. That is the stutter we have to avoid.
 

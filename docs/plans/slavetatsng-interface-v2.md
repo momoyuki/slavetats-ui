@@ -1,16 +1,22 @@
 # Plan: SlaveTatsNG interface v2
 
-This is a plan only. It does not change the game. Implementation waits until the owner says to start, on the local development machine.
+**Status (2026-12-04):** Phases 1–4 are **implemented and merged on `main`** via PR #30 (`feat: support SlaveTatsNG interface v1 and v2`, 2026-12-03), and unit/runtime/CTest coverage passes in Debug and Release (66/66). **Remaining:** owner in-game acceptance checklist (items 1–7 below) on SlaveTatsNG `v0.9.3` (interface 1) and `v0.9.4` / `0.9.5` (interface 2), plus upstream `nopse0` design questions.
 
 Read this from the top. The decision is to keep talking to both interface v1 and interface v2. The hard part is not the new function signatures. On v2, adding a tattoo only *queues* the add, and calling synchronize in that same moment can silently skip the overlay update.
 
-## Handoff for the local development machine
+## Handoff and implementation status
 
-No self-hosted worker was connected, so this branch is the handoff. Continue from draft PR https://github.com/momoyuki/slavetats-ui/pull/28 on branch `cursor/slavetatsng-interface-v2-6892`.
+Original plan handoff came from draft PR https://github.com/momoyuki/slavetats-ui/pull/28 (`cursor/slavetatsng-interface-v2-6892`, merged 2026-12-03).
 
-Owner started local implementation on 2026-12-03 on branch `feat/slavetatsng-interface-v2`.
+Implementation landed on `feat/slavetatsng-interface-v2` and merged into `main` in PR #30 (2026-12-03):
+- `include/SlaveTatsNG_InterfaceV2.h` (vendored interface v2 struct)
+- `src/runtime/SlaveTatsNgApiAdapter.h/.cpp` (v1/v2 adapter)
+- `src/runtime/SlaveTatsRuntime.h/.cpp` (`bindSlaveTatsV2`, `latentAddMaxAttempts = 30`, latent apply/loadout-restore polling, Bugbot rollback/lifetime fixes)
+- `src/native/NativeSlotWorkflowRuntime.h/.cpp` (holds in-flight guard across latent v2 polling)
+- `README.md` (Requirements and Troubleshooting for v1/v2)
+
 SlaveTatsNG **master CMake VERSION is 0.9.5** with the same **interface version 2** as tag `v0.9.4`.
-Do not open a second plan. Do not switch to `feature/configurable-tattoos-per-row`.
+Residual follow-ups should branch from `main` after in-game testing.
 
 ### Decision
 
@@ -232,9 +238,9 @@ Run the existing runtime and service suites, plus:
 | Stale or foreign handle | Still no write. Existing appearance tests. |
 | Service | `SlaveTatsServiceTests.cpp` stays on `ITattooRuntime`. Touch it only if a service signature actually changes. It should not. |
 
-### In game, after a DLL exists
+### Remaining: In-game acceptance checklist (owner-gated)
 
-The owner does this on Windows. Do not merge on unit tests alone.
+Code and unit tests are merged on `main` (PR #30). The owner runs these checks on Windows when ready:
 
 1. Tag `v0.9.3`: open the browser, apply, replace, edit glow, remove, press Sync, restore a loadout. Same behavior as today's build.
 2. Tag `v0.9.4`, `slaveTatsCompatibility=false`: the same list. After apply, the tattoo is visible without an extra Sync. If it is not, the log should say whether the wait timed out. Press Sync once and write down whether that fixes the body.

@@ -2,9 +2,9 @@
 
 ## Status
 
-Future feature. Do not implement until the SKSE Menu Framework migration is complete enough that the native UI, tattoo repository, and texture/resource layers are stable.
+**Unscheduled future feature (updated 2026-12-04).** Technical prerequisites from the SKSE Menu Framework migration, PrismaUI retirement, vNext.1 advanced appearance (`glow`, `emissiveMult`, `glossiness`, `specularStrength`, `glowTexture`, `bump`), vNext.3 actor targeting, vNext.4 presets/loadouts, vNext.5 visual browser, and SlaveTatsNG interface v1/v2 support are now **implemented on `main`**.
 
-This plan is intentionally separate from the SKSE Menu migration so the UI rewrite does not become coupled to gameplay-reactive tattoo behavior.
+This feature remains **out of active milestone scope** until promoted in `ROADMAP.md` and the open design questions below are resolved.
 
 ## Goal
 
@@ -130,13 +130,10 @@ The final model may be split into reusable curves/effects, but the MVP should st
 
 Reactive configuration must not be keyed only by transient JContainers handles.
 
-Use the stable tattoo identity established by the SKSE Menu migration, expected to include enough of:
+Use the stable tattoo identity already established on `main` (see `CONTEXT.md` and `FavoriteStore` / `TattooLoadoutStore`):
 
 ```text
-source JSON / pack
-section
-name
-texture path
+(domain, sourceId, section, name)
 ```
 
 Applied slot and actor are runtime state, not tattoo-definition identity.
@@ -205,9 +202,9 @@ Do not overwrite unrelated tattoo properties.
 
 ## SlaveTatsNG integration constraints
 
-The currently vendored `SlaveTatsNG_Interface.h` exposes tattoo query/add/remove/synchronize operations but does not expose a dedicated public function for updating emissive/glow fields.
+SlaveTats UI now binds both `SlaveTatsNG_Interface.h` (interface v1, tag `v0.9.3`) and `SlaveTatsNG_InterfaceV2.h` (interface v2, tag `v0.9.4` / CMake `0.9.5`) behind `SlaveTatsNgApiAdapter`. `SlaveTatsRuntime::updateAppearance` already writes `color`, `alpha`, `glow`, `emissiveMult`, `glossiness`, `specularStrength`, `glowTexture`, and `bump` through JContainers and calls `synchronize_tattoos`.
 
-SlaveTatsNG's internal overlay API does support:
+SlaveTatsNG's internal overlay API supports:
 
 ```text
 diffuse color
@@ -219,13 +216,13 @@ glow map
 emissive multiplier
 ```
 
-Before implementation, choose the least fragile update path:
+Important constraints for reactive updates on current `main`:
 
-1. preferred: use/extend a supported SlaveTatsNG public API for applied-tattoo visual properties,
-2. acceptable if confirmed stable: edit the applied tattoo JContainer fields and call `synchronize_tattoos`, consistent with the project's current color/alpha update path,
-3. avoid directly duplicating NiOverride state management inside SlaveTatsUI unless SlaveTatsNG cannot provide a stable integration surface.
+1. **Reuse `SlaveTatsService` / `SlaveTatsRuntime` appearance update semantics** (stale-handle revalidation, sync-only retry, and `NativeSlotWorkflowRuntime` in-flight coordination) rather than duplicating JContainers/NiOverride writes directly in new subsystems.
+2. **Respect SlaveTatsNG v2 queued add/sync behavior:** on interface v2, `add_and_get_tattoo` and `synchronize_tattoos` go through SlaveTatsNG's per-actor task queue (`_sync` bug mitigation already exists in `SlaveTatsRuntime` for apply/loadout). Reactive polling must never collide with an in-flight apply, loadout restore, or active `CatalogPreviewRuntimeSession` transaction.
+3. **Avoid directly duplicating NiOverride state management inside SlaveTatsUI** unless SlaveTatsNG cannot provide a stable integration surface.
 
-If SlaveTatsNG needs an interface extension, keep that work isolated and version-gated.
+If SlaveTatsNG needs a further interface extension, keep that work isolated and version-gated.
 
 ## Actor scope
 
@@ -302,7 +299,7 @@ Possible future configuration shape:
 }
 ```
 
-Exact persistence format should follow whatever settings/storage layer the native UI adopts.
+Exact persistence format should follow `PluginConfigFile` (`SlaveTatsUI.json`) and the existing JSON store conventions (`FavoriteStore`, `AppearancePresetStore`, `TattooLoadoutStore`) under `src/runtime/`.
 
 ## Performance requirements
 
@@ -337,17 +334,19 @@ If an actor/tattoo disappears during an update, drop the tracking entry safely.
 
 ## Implementation dependency
 
-This feature is blocked on the SKSE Menu migration work.
+The original UI-migration prerequisites are now **complete on `main`** (`Bridge.cpp` / PrismaUI has been retired):
 
-Do not begin the implementation PR until these pieces are stable enough to reuse:
+- UI-independent `SlaveTatsService` and `ITattooRuntime`,
+- stable tattoo identity `(domain, sourceId, section, name)`,
+- `TattooRepository` and catalog store,
+- native SKSE Menu Edit Appearance workflow (`NativeSlotWorkflowModel` / `OfficialMenuFrameworkAdapter`),
+- vNext.1 appearance update/synchronize path in `SlaveTatsRuntime` (supporting both SlaveTatsNG v1 and v2),
+- `PluginConfigFile` persistence and `NativeSlotWorkflowRuntime` scheduled task coordination.
 
-- UI-independent SlaveTats service,
-- stable tattoo data model/identity,
-- tattoo repository,
-- native SKSE Menu tattoo editor,
-- applied tattoo update/synchronize path.
+Before starting implementation, only two gating steps remain:
 
-The arousal system should consume those abstractions rather than adding new logic back into `Bridge.cpp`.
+1. Promote this feature into `ROADMAP.md` and create a focused spec/plan under `docs/superpowers/`.
+2. Resolve the open design questions below (especially interaction with `CatalogPreviewRuntimeSession`, manual appearance edits, and SlaveTatsNG v2 sync scheduling).
 
 ## Suggested future architecture
 

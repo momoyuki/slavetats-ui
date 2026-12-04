@@ -2,7 +2,7 @@
 
 ## Context
 
-SlaveTatsUI is migrating from a PrismaUI frontend to a native SKSE Menu Framework frontend according to `SKSE_MENU_MIGRATION.md`. The UI-independent tattoo repository, loose/BSA texture resolution, DDS decoding, D3D11 upload, and bounded GPU cache already exist. Runtime validation confirmed that Skyrim exposes a usable `ID3D11Device` during `kDataLoaded`, and the current Prisma workflow remains functional.
+SlaveTatsUI is migrating from a PrismaUI frontend to a native SKSE Menu Framework frontend according to `docs/superpowers/plans/archive/SKSE_MENU_MIGRATION.md`. The UI-independent tattoo repository, loose/BSA texture resolution, DDS decoding, D3D11 upload, and bounded GPU cache already exist. Runtime validation confirmed that Skyrim exposes a usable `ID3D11Device` during `kDataLoaded`, and the current Prisma workflow remains functional.
 
 The installed target is SKSE Menu Framework 3.13 Hotfix 2. Its official v3 API dynamically resolves exports from `SKSEMenuFramework.dll` and provides `AddSectionItem` and `AddWindow` entry points. The first native slice must validate that integration without weakening the working Prisma frontend.
 
