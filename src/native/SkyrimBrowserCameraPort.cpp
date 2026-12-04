@@ -249,18 +249,18 @@ bool SkyrimBrowserCameraPort::control(const BrowserCameraMotion& motion) {
             bool framed=false;
             // Automatic first composition uses FOV body-fill distance + lateral.
             // Explicit Center keeps the captured distance and ray-based lateral.
-            if (motion.initialFrame && !m_impl->recalledOpening) {
-                BrowserCameraFov fov;
-                if (m_impl->rendered) {
-                    const auto& frustum=m_impl->rendered->GetRuntimeData2().viewFrustum;
-                    if (frustum.fRight > 0.0F) fov.tanHalfWidth = frustum.fRight;
-                    if (frustum.fTop > 0.0F) fov.tanHalfHeight = frustum.fTop;
-                }
-                if (const auto framing=computeBrowserCameraFovFraming(
-                        fov, browserCameraBodyHeight(landmarks), 1.0F, screenX)) {
-                    m_impl->view=frameBrowserCameraView(
-                        m_impl->view, *focus, framing->distance, framing->lateral);
-                    framed=true;
+            if (motion.initialFrame && !m_impl->recalledOpening && m_impl->rendered) {
+                const auto& frustum=m_impl->rendered->GetRuntimeData2().viewFrustum;
+                if (!frustum.bOrtho &&
+                    std::isfinite(frustum.fRight) && frustum.fRight > 0.0F &&
+                    std::isfinite(frustum.fTop) && frustum.fTop > 0.0F) {
+                    const BrowserCameraFov fov{frustum.fRight, frustum.fTop};
+                    if (const auto framing=computeBrowserCameraFovFraming(
+                            fov, browserCameraBodyHeight(landmarks), 1.0F, screenX)) {
+                        m_impl->view=frameBrowserCameraView(
+                            m_impl->view, *focus, framing->distance, framing->lateral);
+                        framed=true;
+                    }
                 }
             }
             if (!framed) {

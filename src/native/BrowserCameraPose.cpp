@@ -237,14 +237,18 @@ float browserCameraBodyHeight(const BrowserCameraLandmarks& g) noexcept {
         const float height = std::abs((*head)[2] - (*feet)[2]);
         if (std::isfinite(height) && height > 1.0F) return height;
     }
-    if (std::isfinite(g.boundsRadius) && g.boundsRadius > 1.0F) return g.boundsRadius * 2.0F;
+    if (std::isfinite(g.boundsRadius) && g.boundsRadius > 1.0F) {
+        const float diameter = g.boundsRadius * 2.0F;
+        if (std::isfinite(diameter)) return diameter;
+    }
     return 0.0F;
 }
 std::optional<BrowserCameraFovFraming> computeBrowserCameraFovFraming(
     BrowserCameraFov fov, float bodyHeight, float zoom, float frameCenterX,
     float bodyFill) noexcept {
     if (!std::isfinite(fov.tanHalfWidth) || !std::isfinite(fov.tanHalfHeight) ||
-        fov.tanHalfWidth <= 0.0F || fov.tanHalfHeight <= 0.0F ||
+        fov.tanHalfWidth <= 0.0F || fov.tanHalfWidth > 10.0F ||
+        fov.tanHalfHeight <= 0.0F || fov.tanHalfHeight > 10.0F ||
         !std::isfinite(bodyHeight) || bodyHeight <= 1.0F ||
         !std::isfinite(zoom) || zoom < 0.35F || zoom > 1.5F ||
         !std::isfinite(frameCenterX) || frameCenterX <= 0.0F || frameCenterX >= 1.0F ||
@@ -257,7 +261,7 @@ std::optional<BrowserCameraFovFraming> computeBrowserCameraFovFraming(
     // frameCenterX 0..1 → screenPosition -1..1; lateral is offset at that depth.
     const float screenPosition = frameCenterX * 2.0F - 1.0F;
     const float lateral = screenPosition * fov.tanHalfWidth * distance;
-    if (!std::isfinite(lateral)) return std::nullopt;
+    if (!std::isfinite(lateral) || std::abs(lateral) > 5000.0F) return std::nullopt;
     return BrowserCameraFovFraming{distance, lateral};
 }
 BrowserCameraView frameBrowserCameraView(
@@ -266,7 +270,7 @@ BrowserCameraView frameBrowserCameraView(
     if (!finiteVector(view.position) || !finiteVector(focus) ||
         !std::isfinite(view.yaw) || !std::isfinite(view.pitch) ||
         !std::isfinite(distance) || distance < 5.0F || distance > 5000.0F ||
-        !std::isfinite(lateral)) {
+        !std::isfinite(lateral) || std::abs(lateral) > 5000.0F) {
         return view;
     }
     // FOV framing distance is view-axis depth. Do not route through

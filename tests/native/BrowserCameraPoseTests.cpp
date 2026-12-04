@@ -218,6 +218,9 @@ void fovFramingScalesWithFrustumAndSide() {
         "missing head/feet must fall back to bounds diameter");
     expect(browserCameraBodyHeight({}) == 0.0F,
         "empty landmarks must not invent a body height");
+    body.boundsRadius = std::numeric_limits<float>::max();
+    expect(browserCameraBodyHeight(body) == 0.0F,
+        "overflowing bounds diameter must not return infinity");
 
     const BrowserCameraFov fov{0.8F, 0.5F};
     const auto left = computeBrowserCameraFovFraming(fov, 128.0F, 1.0F, 0.25F);
@@ -236,6 +239,22 @@ void fovFramingScalesWithFrustumAndSide() {
         "zoom must scale the FOV framing distance");
     expect(!computeBrowserCameraFovFraming({0.0F, 0.5F}, 128.0F, 1.0F, 0.25F),
         "non-positive frustum tangents must be rejected");
+    const float nanValue = std::numeric_limits<float>::quiet_NaN();
+    const float infValue = std::numeric_limits<float>::infinity();
+    expect(!computeBrowserCameraFovFraming({nanValue, 0.5F}, 128.0F, 1.0F, 0.25F),
+        "NaN horizontal frustum tangent must be rejected");
+    expect(!computeBrowserCameraFovFraming({0.8F, infValue}, 128.0F, 1.0F, 0.25F),
+        "infinite vertical frustum tangent must be rejected");
+    expect(!computeBrowserCameraFovFraming({10.1F, 0.5F}, 128.0F, 1.0F, 0.25F),
+        "extreme horizontal frustum tangent must be rejected");
+    expect(!computeBrowserCameraFovFraming({0.8F, 10.1F}, 128.0F, 1.0F, 0.25F),
+        "extreme vertical frustum tangent must be rejected");
+    expect(!computeBrowserCameraFovFraming({0.8F, 10.0F}, 10.0F, 0.5F, 0.25F),
+        "FOV framing closer than minimum distance must be rejected");
+    expect(!computeBrowserCameraFovFraming({0.8F, 0.001F}, 128.0F, 1.0F, 0.25F),
+        "FOV framing farther than maximum distance must be rejected");
+    expect(!computeBrowserCameraFovFraming({10.0F, 0.05F}, 128.0F, 1.0F, 0.25F),
+        "FOV framing exceeding maximum lateral offset must be rejected");
     expect(!computeBrowserCameraFovFraming(fov, 128.0F, 1.0F, 0.0F),
         "edge frame centers must be rejected");
     expect(!computeBrowserCameraFovFraming(fov, 0.5F, 1.0F, 0.25F),
@@ -284,6 +303,10 @@ void fovFramingScalesWithFrustumAndSide() {
     const auto unchanged = frameBrowserCameraView(view, focus,
         std::numeric_limits<float>::quiet_NaN(), 0.0F);
     expect(unchanged == view, "invalid FOV distance must leave the view untouched");
+    expect(frameBrowserCameraView(view, focus, left->distance, 5000.1F) == view,
+        "positive out-of-range lateral must leave the view untouched");
+    expect(frameBrowserCameraView(view, focus, left->distance, -5000.1F) == view,
+        "negative out-of-range lateral must leave the view untouched");
 }
 void sessionRecallKeepsSidesSeparateAndClearsOnGameReset() {
     using namespace stui::native;
