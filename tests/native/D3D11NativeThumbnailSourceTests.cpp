@@ -536,8 +536,9 @@ void prepareDiskCacheReportsStageTimings() {
     expect(source.prepareDiskCache("Pack/prepare-timed.dds"),
         "second prepare should hit disk");
     expect(stages == std::vector<stui::native::NativeThumbnailTimingStage>{
-            stui::native::NativeThumbnailTimingStage::diskLookup},
-        "prepare hit should only report disk lookup");
+            stui::native::NativeThumbnailTimingStage::diskLookup,
+            stui::native::NativeThumbnailTimingStage::decode},
+        "prepare hit should separate disk lookup from validation decode");
 }
 
 void diskLookupSerializesLimitPruning() {

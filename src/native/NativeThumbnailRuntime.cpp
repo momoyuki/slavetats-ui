@@ -8,17 +8,53 @@
 #include <utility>
 
 namespace stui::native {
+namespace {
+
+thread_local std::optional<NativeThumbnailBuildItemContext> t_activeBuildItem;
+
+class ScopedBuildItem {
+public:
+    ScopedBuildItem(const NativeThumbnailBuildHooks* hooks,
+        std::uint64_t generation, std::string_view path) noexcept
+        : m_previous(t_activeBuildItem),
+          m_hooks(hooks),
+          m_generation(generation),
+          m_path(path) {
+        t_activeBuildItem = NativeThumbnailBuildItemContext{generation, path};
+    }
+    ~ScopedBuildItem() {
+        t_activeBuildItem = m_previous;
+        if (m_hooks && m_hooks->onItemFinished) {
+            try { m_hooks->onItemFinished(m_generation, m_path); } catch (...) {}
+        }
+    }
+    ScopedBuildItem(const ScopedBuildItem&) = delete;
+    ScopedBuildItem& operator=(const ScopedBuildItem&) = delete;
+
+private:
+    std::optional<NativeThumbnailBuildItemContext> m_previous;
+    const NativeThumbnailBuildHooks* m_hooks{};
+    std::uint64_t m_generation{};
+    std::string_view m_path{};
+};
+
+}  // namespace
+
+std::optional<NativeThumbnailBuildItemContext>
+currentNativeThumbnailBuildItem() noexcept {
+    return t_activeBuildItem;
+}
 
 NativeThumbnailRuntime::NativeThumbnailRuntime(
     std::unique_ptr<NativeThumbnailTextureSource> source,
     NativeThumbnailScheduler scheduler,
     NativeThumbnailNow now,
     bool background,
-    NativeThumbnailDiskCacheBuildFinishedObserver buildFinishedObserver)
+    NativeThumbnailBuildHooks buildHooks)
     : m_source(std::move(source)),
       m_scheduler(std::move(scheduler)),
       m_now(std::move(now)),
-      m_buildFinishedObserver(std::move(buildFinishedObserver)),
+      m_buildHooks(std::move(buildHooks)),
       m_worker(background ? std::make_unique<NativeThumbnailWorker>() : nullptr) {}
 
 NativeThumbnailRuntime::~NativeThumbnailRuntime() {
@@ -128,13 +164,18 @@ std::vector<NativeThumbnailView> NativeThumbnailRuntime::views() const {
 }
 
 void NativeThumbnailRuntime::reset() {
+    std::uint64_t resetGeneration = 0;
     {
         std::scoped_lock lock(m_buildMutex);
+        if (m_buildStatus.active) resetGeneration = m_buildGeneration;
         ++m_buildGeneration;
         m_buildPaths.clear();
         m_buildStatus = {};
         m_buildInFlight = false;
         m_lastPrune.reset();
+    }
+    if (resetGeneration != 0 && m_buildHooks.onBuildReset) {
+        m_buildHooks.onBuildReset(resetGeneration);
     }
     m_controller.clear();
     m_source->clear();
@@ -226,42 +267,72 @@ ThumbnailCacheClearState NativeThumbnailRuntime::diskCacheClearState() const {
 }
 
 void NativeThumbnailRuntime::startDiskCacheBuild(std::vector<std::string> texturePaths) {
-    std::scoped_lock lock(m_buildMutex);
-    if (m_buildStatus.active || m_clearState == ThumbnailCacheClearState::pending ||
-            m_limitState == ThumbnailCacheClearState::pending) return;
-    m_clearState = ThumbnailCacheClearState::idle;
-    std::unordered_set<std::string> unique;
-    m_buildPaths.clear();
-    m_buildPaths.reserve(texturePaths.size());
-    for (auto& path : texturePaths) {
-        if (!path.empty() && unique.insert(
-                NativeThumbnailController::canonicalizeTexturePath(path)).second)
-            m_buildPaths.push_back(std::move(path));
+    std::uint64_t startedGeneration = 0;
+    {
+        std::scoped_lock lock(m_buildMutex);
+        if (m_buildStatus.active || m_clearState == ThumbnailCacheClearState::pending ||
+                m_limitState == ThumbnailCacheClearState::pending) return;
+        m_clearState = ThumbnailCacheClearState::idle;
+        std::unordered_set<std::string> unique;
+        m_buildPaths.clear();
+        m_buildPaths.reserve(texturePaths.size());
+        for (auto& path : texturePaths) {
+            if (!path.empty() && unique.insert(
+                    NativeThumbnailController::canonicalizeTexturePath(path)).second)
+                m_buildPaths.push_back(std::move(path));
+        }
+        ++m_buildGeneration;
+        m_buildInFlight = false;
+        m_buildStatus = {
+            .total = m_buildPaths.size(),
+            .active = !m_buildPaths.empty(),
+            .cancelled = false,
+        };
+        if (m_buildStatus.active) startedGeneration = m_buildGeneration;
     }
-    ++m_buildGeneration;
-    m_buildInFlight = false;
-    m_buildStatus = {
-        .total = m_buildPaths.size(),
-        .active = !m_buildPaths.empty(),
-        .cancelled = false,
-    };
+    if (startedGeneration != 0 && m_buildHooks.onBuildStarted) {
+        m_buildHooks.onBuildStarted(startedGeneration);
+    }
 }
 
 void NativeThumbnailRuntime::cancelDiskCacheBuild() {
     ThumbnailCacheBuildStatus finished{};
-    bool notify = false;
+    std::uint64_t cancelledGeneration = 0;
     {
         std::scoped_lock lock(m_buildMutex);
         if (!m_buildStatus.active) return;
+        cancelledGeneration = m_buildGeneration;
         ++m_buildGeneration;
         m_buildPaths.clear();
         m_buildInFlight = false;
         m_buildStatus.active = false;
         m_buildStatus.cancelled = true;
         finished = m_buildStatus;
-        notify = true;
     }
-    if (notify && m_buildFinishedObserver) m_buildFinishedObserver(finished);
+    if (cancelledGeneration != 0 && m_buildHooks.onBuildFinished) {
+        m_buildHooks.onBuildFinished(cancelledGeneration, finished);
+    }
+}
+
+void NativeThumbnailRuntime::finishDiskCacheBuildItem(
+    std::uint64_t generation, bool success) {
+    ThumbnailCacheBuildStatus finished{};
+    bool notify = false;
+    {
+        std::scoped_lock lock(m_buildMutex);
+        if (generation != m_buildGeneration) return;
+        ++m_buildStatus.completed;
+        if (!success) ++m_buildStatus.failed;
+        m_buildInFlight = false;
+        if (m_buildStatus.completed == m_buildStatus.total) {
+            m_buildStatus.active = false;
+            finished = m_buildStatus;
+            notify = true;
+        }
+    }
+    if (notify && m_buildHooks.onBuildFinished) {
+        m_buildHooks.onBuildFinished(generation, finished);
+    }
 }
 
 void NativeThumbnailRuntime::pumpDiskCacheBuild() {
@@ -281,45 +352,21 @@ void NativeThumbnailRuntime::pumpDiskCacheBuild() {
             std::scoped_lock lock(m_buildMutex);
             if (generation != m_buildGeneration) return;
         }
-        const auto queueWaitMs = std::chrono::duration<double, std::milli>(
-            std::chrono::steady_clock::now() - claimedAt).count();
-        m_source->reportTiming(path, NativeThumbnailTimingStage::queueWait, queueWaitMs);
         bool success = false;
-        try { success = m_source->prepareDiskCache(path); } catch (...) {}
-        ThumbnailCacheBuildStatus finished{};
-        bool notify = false;
         {
-            std::scoped_lock lock(m_buildMutex);
-            if (generation != m_buildGeneration) return;
-            ++m_buildStatus.completed;
-            if (!success) ++m_buildStatus.failed;
-            m_buildInFlight = false;
-            if (m_buildStatus.completed == m_buildStatus.total) {
-                m_buildStatus.active = false;
-                finished = m_buildStatus;
-                notify = true;
-            }
+            ScopedBuildItem itemScope(&m_buildHooks, generation, path);
+            const auto queueWaitMs = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - claimedAt).count();
+            try {
+                m_source->reportTiming(
+                    path, NativeThumbnailTimingStage::queueWait, queueWaitMs);
+                success = m_source->prepareDiskCache(path);
+            } catch (...) {}
         }
-        if (notify && m_buildFinishedObserver) m_buildFinishedObserver(finished);
+        finishDiskCacheBuildItem(generation, success);
     };
     try { dispatch(std::move(task)); }
-    catch (...) {
-        ThumbnailCacheBuildStatus finished{};
-        bool notify = false;
-        {
-            std::scoped_lock lock(m_buildMutex);
-            if (generation != m_buildGeneration) return;
-            ++m_buildStatus.completed;
-            ++m_buildStatus.failed;
-            m_buildInFlight = false;
-            if (m_buildStatus.completed == m_buildStatus.total) {
-                m_buildStatus.active = false;
-                finished = m_buildStatus;
-                notify = true;
-            }
-        }
-        if (notify && m_buildFinishedObserver) m_buildFinishedObserver(finished);
-    }
+    catch (...) { finishDiskCacheBuildItem(generation, false); }
 }
 
 ThumbnailCacheBuildStatus NativeThumbnailRuntime::diskCacheBuildStatus() const {

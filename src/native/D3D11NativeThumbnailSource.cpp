@@ -231,12 +231,14 @@ bool D3D11NativeThumbnailSource::prepareDiskCache(std::string_view texturePath) 
         std::scoped_lock lock(m_mutex);
         maxSize = m_maxThumbnailSize;
         const auto lookupStart = std::chrono::steady_clock::now();
-        if (auto cached = m_diskCache->load(texturePath);
-            cached && textures::decodeDds(*cached)) {
-            report(NativeThumbnailTimingStage::diskLookup, lookupStart);
-            return true;
-        }
+        auto cached = m_diskCache->load(texturePath);
         report(NativeThumbnailTimingStage::diskLookup, lookupStart);
+        if (cached) {
+            const auto decodeStart = std::chrono::steady_clock::now();
+            const bool valid = textures::decodeDds(*cached).has_value();
+            report(NativeThumbnailTimingStage::decode, decodeStart);
+            if (valid) return true;
+        }
     }
     textures::TextureResolveResult resolved =
         std::unexpected(textures::TextureResolveError::readFailed);

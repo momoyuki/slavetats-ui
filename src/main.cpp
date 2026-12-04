@@ -12,6 +12,7 @@
 #include "native/NativeSlotWorkflowRuntime.h"
 #include "native/NearbyActorProvider.h"
 #include "native/D3D11NativeThumbnailSource.h"
+#include "native/CacheBuildPerfLog.h"
 #include "native/NativeThumbnailRuntime.h"
 #include "native/OfficialMenuFrameworkAdapter.h"
 #include "runtime/ApplicationRuntime.h"
@@ -43,9 +44,6 @@
 #include <atomic>
 #include <chrono>
 #include <memory>
-#include <mutex>
-#include <optional>
-#include <string>
 
 using namespace stui;
 
@@ -215,163 +213,37 @@ struct LatentApplyHookInstaller {
     }
 } g_latentApplyHookInstaller;
 
-// Lightweight prepare-path sampler for Build Thumbnail Cache. Groups stages
-// between queueWait markers, logs every Nth item, and emits a finish summary.
-struct CacheBuildPerfLog {
-    static constexpr std::uint64_t kSampleEvery = 25;
-
-    struct StageSums {
-        double queueWait{};
-        double diskLookup{};
-        double resolve{};
-        double decode{};
-        double resize{};
-        double encode{};
-        double store{};
-        std::size_t nQueueWait{};
-        std::size_t nDiskLookup{};
-        std::size_t nResolve{};
-        std::size_t nDecode{};
-        std::size_t nResize{};
-        std::size_t nEncode{};
-        std::size_t nStore{};
-    };
-
-    struct ItemSample {
-        std::string path;
-        double queueWait{};
-        double diskLookup{};
-        double resolve{};
-        double decode{};
-        double resize{};
-        double encode{};
-        double store{};
-        bool hasQueueWait{};
-        bool hasDiskLookup{};
-        bool hasResolve{};
-        bool hasDecode{};
-        bool hasResize{};
-        bool hasEncode{};
-        bool hasStore{};
-    };
-
-    [[nodiscard]] bool noteStage(std::string_view path,
-        native::NativeThumbnailTimingStage stage, double elapsedMs) {
-        std::scoped_lock lock(mutex);
-        using Stage = native::NativeThumbnailTimingStage;
-        if (stage == Stage::queueWait) {
-            flushSampleLocked();
-            current = ItemSample{.path = std::string(path), .queueWait = elapsedMs,
-                .hasQueueWait = true};
-            ++itemsStarted;
-            sampleOpen = itemsStarted == 1 || (itemsStarted % kSampleEvery) == 0;
-            accumulateLocked(Stage::queueWait, elapsedMs);
-            return true;
-        }
-        if (!current) return false;
-        switch (stage) {
-        case Stage::diskLookup:
-            current->diskLookup = elapsedMs;
-            current->hasDiskLookup = true;
-            break;
-        case Stage::resolve:
-            current->resolve = elapsedMs;
-            current->hasResolve = true;
-            break;
-        case Stage::decode:
-            current->decode = elapsedMs;
-            current->hasDecode = true;
-            break;
-        case Stage::resize:
-            current->resize = elapsedMs;
-            current->hasResize = true;
-            break;
-        case Stage::encode:
-            current->encode = elapsedMs;
-            current->hasEncode = true;
-            break;
-        case Stage::store:
-            current->store = elapsedMs;
-            current->hasStore = true;
-            break;
-        default:
-            return false;
-        }
-        accumulateLocked(stage, elapsedMs);
-        return true;
-    }
-
-    void onBuildFinished(const native::ThumbnailCacheBuildStatus& status) {
-        std::scoped_lock lock(mutex);
-        flushSampleLocked();
-        const auto avg = [](double sum, std::size_t n) {
-            return n == 0 ? 0.0 : sum / static_cast<double>(n);
-        };
+native::CacheBuildPerfLog g_cacheBuildPerfLog(
+    [](const native::CacheBuildPerfLog::ItemSample& sample) {
+        logger::info(
+            "SlaveTatsUI cache-build sample path='{}' ms queue={:.1f} diskLookup={:.1f} "
+            "resolve={:.1f} decode={:.1f} resize={:.1f} encode={:.1f} store={:.1f}",
+            sample.path,
+            sample.hasQueueWait ? sample.queueWait : -1.0,
+            sample.hasDiskLookup ? sample.diskLookup : -1.0,
+            sample.hasResolve ? sample.resolve : -1.0,
+            sample.hasDecode ? sample.decode : -1.0,
+            sample.hasResize ? sample.resize : -1.0,
+            sample.hasEncode ? sample.encode : -1.0,
+            sample.hasStore ? sample.store : -1.0);
+    },
+    [](const native::CacheBuildPerfLog::BuildSummary& summary) {
         logger::info(
             "SlaveTatsUI cache-build summary completed={} failed={} cancelled={} "
             "items_timed={} avg_ms queue={:.1f} diskLookup={:.1f} resolve={:.1f} "
             "decode={:.1f} resize={:.1f} encode={:.1f} store={:.1f}",
-            status.completed,
-            status.failed,
-            status.cancelled,
-            itemsStarted,
-            avg(sums.queueWait, sums.nQueueWait),
-            avg(sums.diskLookup, sums.nDiskLookup),
-            avg(sums.resolve, sums.nResolve),
-            avg(sums.decode, sums.nDecode),
-            avg(sums.resize, sums.nResize),
-            avg(sums.encode, sums.nEncode),
-            avg(sums.store, sums.nStore));
-        current.reset();
-        sampleOpen = false;
-        itemsStarted = 0;
-        sums = {};
-    }
-
-private:
-    void accumulateLocked(native::NativeThumbnailTimingStage stage, double ms) {
-        using Stage = native::NativeThumbnailTimingStage;
-        switch (stage) {
-        case Stage::queueWait: sums.queueWait += ms; ++sums.nQueueWait; break;
-        case Stage::diskLookup: sums.diskLookup += ms; ++sums.nDiskLookup; break;
-        case Stage::resolve: sums.resolve += ms; ++sums.nResolve; break;
-        case Stage::decode: sums.decode += ms; ++sums.nDecode; break;
-        case Stage::resize: sums.resize += ms; ++sums.nResize; break;
-        case Stage::encode: sums.encode += ms; ++sums.nEncode; break;
-        case Stage::store: sums.store += ms; ++sums.nStore; break;
-        default: break;
-        }
-    }
-
-    void flushSampleLocked() {
-        if (!sampleOpen || !current) {
-            current.reset();
-            sampleOpen = false;
-            return;
-        }
-        logger::info(
-            "SlaveTatsUI cache-build sample path='{}' ms queue={:.1f} diskLookup={:.1f} "
-            "resolve={:.1f} decode={:.1f} resize={:.1f} encode={:.1f} store={:.1f}",
-            current->path,
-            current->hasQueueWait ? current->queueWait : -1.0,
-            current->hasDiskLookup ? current->diskLookup : -1.0,
-            current->hasResolve ? current->resolve : -1.0,
-            current->hasDecode ? current->decode : -1.0,
-            current->hasResize ? current->resize : -1.0,
-            current->hasEncode ? current->encode : -1.0,
-            current->hasStore ? current->store : -1.0);
-        current.reset();
-        sampleOpen = false;
-    }
-
-    std::mutex mutex;
-    std::optional<ItemSample> current;
-    bool sampleOpen{};
-    std::uint64_t itemsStarted{};
-    StageSums sums;
-};
-
-CacheBuildPerfLog g_cacheBuildPerfLog;
+            summary.status.completed,
+            summary.status.failed,
+            summary.status.cancelled,
+            summary.itemsTimed,
+            summary.avgQueueWait,
+            summary.avgDiskLookup,
+            summary.avgResolve,
+            summary.avgDecode,
+            summary.avgResize,
+            summary.avgEncode,
+            summary.avgStore);
+    });
 }
 
 std::unique_ptr<native::NativeThumbnailRuntime> makeUnavailableNativeThumbnailRuntime(
@@ -672,9 +544,7 @@ static void onSKSEMessage(SKSE::MessagingInterface::Message* msg) {
                     },
                     [] { return textures::TextureCacheClock::now(); },
                     true,
-                    [](const native::ThumbnailCacheBuildStatus& status) {
-                        g_cacheBuildPerfLog.onBuildFinished(status);
-                    });
+                    g_cacheBuildPerfLog.makeBuildHooks());
                 if (!g_nativeThumbnailRuntime->requestDiskCacheLimit(g_thumbnailCacheSetting->limitMiB())) {
                     logger::warn("SlaveTatsUI: could not schedule stored thumbnail disk cache limit");
                 }

@@ -1,3 +1,4 @@
+#include "native/CacheBuildPerfLog.h"
 #include "native/NativeThumbnailRuntime.h"
 #include "textures/TextureResolver.h"
 
@@ -19,6 +20,8 @@
 namespace {
 
 using namespace std::chrono_literals;
+using stui::native::CacheBuildPerfLog;
+using stui::native::NativeThumbnailBuildHooks;
 using stui::native::NativeThumbnailCancellationCheck;
 using stui::native::NativeThumbnailFailure;
 using stui::native::NativeThumbnailEpoch;
@@ -27,6 +30,8 @@ using stui::native::NativeThumbnailRuntime;
 using stui::native::NativeThumbnailStatus;
 using stui::native::NativeThumbnailTask;
 using stui::native::NativeThumbnailTextureSource;
+using stui::native::NativeThumbnailTimingStage;
+using stui::native::ThumbnailCacheBuildStatus;
 using stui::repository::TattooCatalog;
 using stui::repository::TattooCatalogSnapshot;
 using stui::repository::TattooDefinition;
@@ -130,6 +135,7 @@ public:
 
     bool prepareDiskCache(std::string_view path) override {
         preparedPaths.emplace_back(path);
+        if (onPrepareDiskCache) return onPrepareDiskCache(path);
         return true;
     }
     std::uintmax_t diskCacheBytes() const override { return 65536; }
@@ -139,6 +145,7 @@ public:
         timingPaths.emplace_back(path);
         timingStages.push_back(stage);
         timingMs.push_back(elapsedMs);
+        if (onReportTiming) onReportTiming(path, stage, elapsedMs);
     }
 
     bool available() const noexcept override {
@@ -170,6 +177,8 @@ public:
     std::vector<std::string> timingPaths;
     std::vector<NativeThumbnailTimingStage> timingStages;
     std::vector<double> timingMs;
+    std::function<bool(std::string_view)> onPrepareDiskCache;
+    std::function<void(std::string_view, NativeThumbnailTimingStage, double)> onReportTiming;
 };
 
 struct RuntimeFixture {
@@ -187,8 +196,11 @@ struct RuntimeFixture {
             },
             [this] { return now; },
             false,
-            [this](const ThumbnailCacheBuildStatus& status) {
-                finishedStatuses.push_back(status);
+            NativeThumbnailBuildHooks{
+                .onBuildFinished = [this](std::uint64_t,
+                                       const ThumbnailCacheBuildStatus& status) {
+                    finishedStatuses.push_back(status);
+                },
             });
     }
 
@@ -581,6 +593,203 @@ void backgroundRuntimeUsesOwnedWorker() {
         "thumbnail source work must be on the owned worker");
 }
 
+void cacheBuildPerfLogIgnoresBrowseTimingsBetweenBuildItems() {
+    std::vector<CacheBuildPerfLog::ItemSample> samples;
+    std::vector<CacheBuildPerfLog::BuildSummary> summaries;
+    CacheBuildPerfLog perfLog(
+        [&](const CacheBuildPerfLog::ItemSample& sample) { samples.push_back(sample); },
+        [&](const CacheBuildPerfLog::BuildSummary& summary) { summaries.push_back(summary); });
+    auto ownedSource = std::make_unique<FakeTextureSource>();
+    auto* source = ownedSource.get();
+    std::vector<NativeThumbnailTask> scheduled;
+    NativeThumbnailRuntime runtime(
+        std::move(ownedSource),
+        [&](NativeThumbnailTask task) { scheduled.push_back(std::move(task)); },
+        [] { return TextureCacheTimePoint{}; },
+        false,
+        perfLog.makeBuildHooks());
+    source->onReportTiming = [&](std::string_view path, NativeThumbnailTimingStage stage,
+                                 double elapsedMs) {
+        expect(perfLog.noteStage(path, stage, elapsedMs),
+            "build stage should be consumed by CacheBuildPerfLog");
+    };
+    source->onPrepareDiskCache = [&](std::string_view path) {
+        source->reportTiming(path, NativeThumbnailTimingStage::diskLookup, 2.0);
+        source->reportTiming(path, NativeThumbnailTimingStage::resolve, 4.0);
+        source->reportTiming(path, NativeThumbnailTimingStage::store, 6.0);
+        return true;
+    };
+
+    runtime.startDiskCacheBuild({"a.dds", "b.dds"});
+    runtime.pumpDiskCacheBuild();
+    scheduled.back()();
+    expect(samples.size() == 1 && samples.front().path == "a.dds" &&
+            samples.front().diskLookup == 2.0 && samples.front().resolve == 4.0 &&
+            samples.front().store == 6.0,
+        "first build item should flush its sample immediately on item finish");
+
+    expect(!perfLog.noteStage("a.dds", NativeThumbnailTimingStage::diskLookup, 999.0) &&
+            !perfLog.noteStage("browse.dds", NativeThumbnailTimingStage::resolve, 888.0) &&
+            !perfLog.noteStage("browse.dds", NativeThumbnailTimingStage::store, 777.0),
+        "browse timings outside an active build item must not be absorbed");
+
+    runtime.pumpDiskCacheBuild();
+    scheduled.back()();
+    expect(summaries.size() == 1 && summaries.front().itemsTimed == 2 &&
+            summaries.front().avgDiskLookup == 2.0 &&
+            summaries.front().avgResolve == 4.0 &&
+            summaries.front().avgStore == 6.0,
+        "build summary averages must exclude browse timings");
+}
+
+void cacheBuildPerfLogSuppressesLateStagesAfterCancel() {
+    std::vector<CacheBuildPerfLog::ItemSample> samples;
+    std::vector<CacheBuildPerfLog::BuildSummary> summaries;
+    CacheBuildPerfLog perfLog(
+        [&](const CacheBuildPerfLog::ItemSample& sample) { samples.push_back(sample); },
+        [&](const CacheBuildPerfLog::BuildSummary& summary) { summaries.push_back(summary); });
+    auto ownedSource = std::make_unique<FakeTextureSource>();
+    auto* source = ownedSource.get();
+    std::vector<NativeThumbnailTask> scheduled;
+    NativeThumbnailRuntime runtime(
+        std::move(ownedSource),
+        [&](NativeThumbnailTask task) { scheduled.push_back(std::move(task)); },
+        [] { return TextureCacheTimePoint{}; },
+        false,
+        perfLog.makeBuildHooks());
+
+    bool noteReturnedFalse = false;
+    source->onReportTiming = [&](std::string_view path, NativeThumbnailTimingStage stage,
+                                 double elapsedMs) {
+        if (!perfLog.noteStage(path, stage, elapsedMs)) noteReturnedFalse = true;
+    };
+    source->onPrepareDiskCache = [&](std::string_view path) {
+        source->reportTiming(path, NativeThumbnailTimingStage::diskLookup, 3.0);
+        runtime.cancelDiskCacheBuild();
+        source->reportTiming(path, NativeThumbnailTimingStage::resolve, 50.0);
+        source->reportTiming(path, NativeThumbnailTimingStage::decode, 60.0);
+        source->reportTiming(path, NativeThumbnailTimingStage::store, 70.0);
+        return true;
+    };
+
+    runtime.startDiskCacheBuild({"a.dds", "b.dds"});
+    runtime.pumpDiskCacheBuild();
+    scheduled.back()();
+    expect(!noteReturnedFalse,
+        "stages emitted after mid-item cancel must not fall through to browse logs");
+    expect(summaries.size() == 1 && summaries.front().status.cancelled &&
+            summaries.front().itemsTimed == 1 &&
+            summaries.front().avgDiskLookup == 3.0 &&
+            summaries.front().avgResolve == 0.0 &&
+            summaries.front().avgDecode == 0.0 &&
+            summaries.front().avgStore == 0.0,
+        "cancel summary must record only stages emitted before cancellation");
+
+    source->onPrepareDiskCache = [&](std::string_view path) {
+        source->reportTiming(path, NativeThumbnailTimingStage::diskLookup, 5.0);
+        source->reportTiming(path, NativeThumbnailTimingStage::resolve, 7.0);
+        source->reportTiming(path, NativeThumbnailTimingStage::store, 9.0);
+        return true;
+    };
+    runtime.startDiskCacheBuild({"c.dds"});
+    runtime.pumpDiskCacheBuild();
+    scheduled.back()();
+    expect(summaries.size() == 2 && !summaries.back().status.cancelled &&
+            summaries.back().itemsTimed == 1 &&
+            summaries.back().avgDiskLookup == 5.0 &&
+            summaries.back().avgResolve == 7.0 &&
+            summaries.back().avgStore == 9.0,
+        "cancelled build timings must not leak into the next build");
+}
+
+void cacheBuildPerfLogResetRetiresActiveGeneration() {
+    std::vector<CacheBuildPerfLog::BuildSummary> summaries;
+    CacheBuildPerfLog perfLog(
+        {},
+        [&](const CacheBuildPerfLog::BuildSummary& summary) { summaries.push_back(summary); });
+    auto ownedSource = std::make_unique<FakeTextureSource>();
+    auto* source = ownedSource.get();
+    std::vector<NativeThumbnailTask> scheduled;
+    NativeThumbnailRuntime runtime(
+        std::move(ownedSource),
+        [&](NativeThumbnailTask task) { scheduled.push_back(std::move(task)); },
+        [] { return TextureCacheTimePoint{}; },
+        false,
+        perfLog.makeBuildHooks());
+
+    bool noteReturnedFalse = false;
+    source->onReportTiming = [&](std::string_view path, NativeThumbnailTimingStage stage,
+                                 double elapsedMs) {
+        if (!perfLog.noteStage(path, stage, elapsedMs)) noteReturnedFalse = true;
+    };
+    source->onPrepareDiskCache = [&](std::string_view path) {
+        source->reportTiming(path, NativeThumbnailTimingStage::diskLookup, 4.0);
+        runtime.reset();
+        source->reportTiming(path, NativeThumbnailTimingStage::resolve, 100.0);
+        return true;
+    };
+
+    runtime.startDiskCacheBuild({"a.dds"});
+    runtime.pumpDiskCacheBuild();
+    scheduled.back()();
+    expect(!noteReturnedFalse && summaries.empty(),
+        "reset should suppress post-reset build stages without logging a summary");
+
+    source->onPrepareDiskCache = [&](std::string_view path) {
+        source->reportTiming(path, NativeThumbnailTimingStage::diskLookup, 8.0);
+        return true;
+    };
+    runtime.startDiskCacheBuild({"b.dds"});
+    runtime.pumpDiskCacheBuild();
+    scheduled.back()();
+    expect(summaries.size() == 1 && summaries.front().itemsTimed == 1 &&
+            summaries.front().avgDiskLookup == 8.0 &&
+            summaries.front().avgResolve == 0.0,
+        "reset build timings must not leak into subsequent builds");
+}
+
+void cacheBuildPerfLogSamplesFirstAndEvery25thItem() {
+    std::vector<CacheBuildPerfLog::ItemSample> samples;
+    std::vector<CacheBuildPerfLog::BuildSummary> summaries;
+    CacheBuildPerfLog perfLog(
+        [&](const CacheBuildPerfLog::ItemSample& sample) { samples.push_back(sample); },
+        [&](const CacheBuildPerfLog::BuildSummary& summary) { summaries.push_back(summary); });
+    auto ownedSource = std::make_unique<FakeTextureSource>();
+    auto* source = ownedSource.get();
+    std::vector<NativeThumbnailTask> scheduled;
+    NativeThumbnailRuntime runtime(
+        std::move(ownedSource),
+        [&](NativeThumbnailTask task) { scheduled.push_back(std::move(task)); },
+        [] { return TextureCacheTimePoint{}; },
+        false,
+        perfLog.makeBuildHooks());
+    source->onReportTiming = [&](std::string_view path, NativeThumbnailTimingStage stage,
+                                 double elapsedMs) {
+        (void)perfLog.noteStage(path, stage, elapsedMs);
+    };
+    source->onPrepareDiskCache = [&](std::string_view path) {
+        source->reportTiming(path, NativeThumbnailTimingStage::diskLookup, 1.5);
+        return true;
+    };
+
+    std::vector<std::string> paths;
+    for (int i = 1; i <= 26; ++i) {
+        paths.push_back("item-" + std::to_string(i) + ".dds");
+    }
+    runtime.startDiskCacheBuild(std::move(paths));
+    for (int i = 0; i < 26; ++i) {
+        runtime.pumpDiskCacheBuild();
+        scheduled.back()();
+    }
+    expect(samples.size() == 2 &&
+            samples[0].path == "item-1.dds" &&
+            samples[1].path == "item-25.dds",
+        "sampler should log item 1 and every 25th item");
+    expect(summaries.size() == 1 && summaries.front().itemsTimed == 26 &&
+            summaries.front().avgDiskLookup == 1.5,
+        "summary should average across all 26 timed items");
+}
+
 template <class Test>
 int run(std::string_view name, Test&& test) {
     try {
@@ -620,5 +829,13 @@ int main() {
     failures += run("clear disk cache runs after render callback", clearDiskCacheRunsAfterRenderCallback);
     failures += run("clear disk cache reports scheduler and source failures",
         clearDiskCacheReportsSchedulerAndSourceFailures);
+    failures += run("cache build perf log ignores browse timings between build items",
+        cacheBuildPerfLogIgnoresBrowseTimingsBetweenBuildItems);
+    failures += run("cache build perf log suppresses late stages after cancel",
+        cacheBuildPerfLogSuppressesLateStagesAfterCancel);
+    failures += run("cache build perf log reset retires active generation",
+        cacheBuildPerfLogResetRetiresActiveGeneration);
+    failures += run("cache build perf log samples first and every 25th item",
+        cacheBuildPerfLogSamplesFirstAndEvery25thItem);
     return failures == 0 ? 0 : 1;
 }

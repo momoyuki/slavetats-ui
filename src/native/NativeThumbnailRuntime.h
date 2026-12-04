@@ -6,6 +6,7 @@
 #include "core/TextureResource.h"
 
 #include <atomic>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -72,8 +73,22 @@ struct ThumbnailCacheBuildStatus {
     bool cancelled{};
 };
 
-using NativeThumbnailDiskCacheBuildFinishedObserver =
-    std::function<void(const ThumbnailCacheBuildStatus&)>;
+struct NativeThumbnailBuildItemContext {
+    std::uint64_t generation{};
+    std::string_view path{};
+};
+
+// Returns the active build item executing on the current thread, if any.
+// Lets shared timing observers separate cache-build work from browse loads.
+[[nodiscard]] std::optional<NativeThumbnailBuildItemContext>
+currentNativeThumbnailBuildItem() noexcept;
+
+struct NativeThumbnailBuildHooks {
+    std::function<void(std::uint64_t generation)> onBuildStarted;
+    std::function<void(std::uint64_t generation, std::string_view path)> onItemFinished;
+    std::function<void(std::uint64_t generation, const ThumbnailCacheBuildStatus&)> onBuildFinished;
+    std::function<void(std::uint64_t generation)> onBuildReset;
+};
 
 enum class ThumbnailCacheClearState {
     idle,
@@ -89,7 +104,7 @@ public:
         NativeThumbnailScheduler scheduler,
         NativeThumbnailNow now,
         bool background = false,
-        NativeThumbnailDiskCacheBuildFinishedObserver buildFinishedObserver = {});
+        NativeThumbnailBuildHooks buildHooks = {});
     ~NativeThumbnailRuntime();
 
     void synchronize(
@@ -123,10 +138,11 @@ public:
 private:
     void dispatch(NativeThumbnailTask task);
     [[nodiscard]] bool clearDiskCacheNow();
+    void finishDiskCacheBuildItem(std::uint64_t generation, bool success);
     std::unique_ptr<NativeThumbnailTextureSource> m_source;
     NativeThumbnailScheduler m_scheduler;
     NativeThumbnailNow m_now;
-    NativeThumbnailDiskCacheBuildFinishedObserver m_buildFinishedObserver;
+    NativeThumbnailBuildHooks m_buildHooks;
     NativeThumbnailController m_controller;
     std::optional<textures::TextureCacheTimePoint> m_lastPrune;
     mutable std::mutex m_buildMutex;
