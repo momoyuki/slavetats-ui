@@ -11,7 +11,7 @@ This plan is separate from the SlaveTatsNG interface v2 work (already merged int
 Original plan PR https://github.com/momoyuki/slavetats-ui/pull/29 (`cursor/commonlibsse-ng-v17-plan-6892`) merged this plan document into `main` on 2026-12-03.
 
 Do not implement yet, and do not reuse the merged PR #29 branch. When the owner says start:
-- **Wait for open PR #34** (`feat(camera): FOV-aware Player framing and free-cam reassert`, which touches `src/native/SkyrimBrowserCameraPort.cpp`) to merge to `main` first, or rebase on top of it, so camera accessor changes for v17 do not conflict with PR #34.
+- PR #34 (`feat(camera): FOV-aware Player framing and free-cam reassert`, which touched `src/native/SkyrimBrowserCameraPort.cpp`) is now **merged on `main` (`5ce8d72`)**, so this v17 port upgrade is unblocked and ready to start on a new branch off `main`.
 - Create a **new branch from `main`** (for example `feat/commonlibsse-ng-v17`) and do not open a second plan.
 
 ### What to do when the owner says start
