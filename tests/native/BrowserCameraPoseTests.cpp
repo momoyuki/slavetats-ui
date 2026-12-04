@@ -204,6 +204,110 @@ void sessionRecallFollowsThePlayerWithoutKeepingWorldCoordinates() {
     expect(!captureBrowserCameraRelativePose(invalid, pivot, {100, 0, 0}),
         "nonfinite view must not replace a remembered camera pose");
 }
+void fovFramingScalesWithFrustumAndSide() {
+    using namespace stui::native;
+    BrowserCameraLandmarks body;
+    body.head = CameraVector{0, 0, 160};
+    body.leftFoot = CameraVector{-10, 0, 10};
+    body.rightFoot = CameraVector{10, 0, 10};
+    expect(near(browserCameraBodyHeight(body), 150.0F),
+        "body height must use head-to-feet span when bones exist");
+    body.head.reset();
+    body.boundsRadius = 80;
+    expect(near(browserCameraBodyHeight(body), 160.0F),
+        "missing head/feet must fall back to bounds diameter");
+    expect(browserCameraBodyHeight({}) == 0.0F,
+        "empty landmarks must not invent a body height");
+    body.boundsRadius = std::numeric_limits<float>::max();
+    expect(browserCameraBodyHeight(body) == 0.0F,
+        "overflowing bounds diameter must not return infinity");
+
+    const BrowserCameraFov fov{0.8F, 0.5F};
+    const auto left = computeBrowserCameraFovFraming(fov, 128.0F, 1.0F, 0.25F);
+    const auto right = computeBrowserCameraFovFraming(fov, 128.0F, 1.0F, 0.75F);
+    expect(left && right && near(left->distance, right->distance),
+        "left/right framing must share the same FOV body-fill distance");
+    expect(left->distance > 100.0F && left->lateral < 0.0F && right->lateral > 0.0F,
+        "menu-right composition places the actor left; menu-left places right");
+    expect(near(left->lateral, -right->lateral),
+        "side laterals must mirror around the optical axis");
+    const auto taller = computeBrowserCameraFovFraming(fov, 256.0F, 1.0F, 0.25F);
+    expect(taller && near(taller->distance, left->distance * 2.0F),
+        "distance must scale linearly with body height");
+    const auto zoomed = computeBrowserCameraFovFraming(fov, 128.0F, 0.5F, 0.25F);
+    expect(zoomed && near(zoomed->distance, left->distance * 0.5F),
+        "zoom must scale the FOV framing distance");
+    expect(!computeBrowserCameraFovFraming({0.0F, 0.5F}, 128.0F, 1.0F, 0.25F),
+        "non-positive frustum tangents must be rejected");
+    const float nanValue = std::numeric_limits<float>::quiet_NaN();
+    const float infValue = std::numeric_limits<float>::infinity();
+    expect(!computeBrowserCameraFovFraming({nanValue, 0.5F}, 128.0F, 1.0F, 0.25F),
+        "NaN horizontal frustum tangent must be rejected");
+    expect(!computeBrowserCameraFovFraming({0.8F, infValue}, 128.0F, 1.0F, 0.25F),
+        "infinite vertical frustum tangent must be rejected");
+    expect(!computeBrowserCameraFovFraming({10.1F, 0.5F}, 128.0F, 1.0F, 0.25F),
+        "extreme horizontal frustum tangent must be rejected");
+    expect(!computeBrowserCameraFovFraming({0.8F, 10.1F}, 128.0F, 1.0F, 0.25F),
+        "extreme vertical frustum tangent must be rejected");
+    expect(!computeBrowserCameraFovFraming({0.8F, 10.0F}, 10.0F, 0.5F, 0.25F),
+        "FOV framing closer than minimum distance must be rejected");
+    expect(!computeBrowserCameraFovFraming({0.8F, 0.001F}, 128.0F, 1.0F, 0.25F),
+        "FOV framing farther than maximum distance must be rejected");
+    expect(!computeBrowserCameraFovFraming({10.0F, 0.05F}, 128.0F, 1.0F, 0.25F),
+        "FOV framing exceeding maximum lateral offset must be rejected");
+    expect(!computeBrowserCameraFovFraming(fov, 128.0F, 1.0F, 0.0F),
+        "edge frame centers must be rejected");
+    expect(!computeBrowserCameraFovFraming(fov, 0.5F, 1.0F, 0.25F),
+        "tiny body height must be rejected");
+
+    BrowserCameraView view{{0, -40, 80}, 0.0F, 0.1F};
+    const CameraVector focus{0, 0, 80};
+    const auto framed = frameBrowserCameraView(view, focus, left->distance, left->lateral);
+    expect(framed.yaw == view.yaw && framed.pitch == view.pitch,
+        "FOV framing must preserve the captured orientation");
+    const auto forward = browserCameraForward(framed);
+    const CameraVector cameraRight{std::cos(framed.yaw), -std::sin(framed.yaw), 0.0F};
+    float depth = 0.0F;
+    float alongRight = 0.0F;
+    for (int i = 0; i < 3; ++i) {
+        const float delta = focus[i] - framed.position[i];
+        depth += delta * forward[i];
+        alongRight += delta * cameraRight[i];
+    }
+    expect(near(depth, left->distance),
+        "FOV framing must keep view-axis depth equal to body-fill distance");
+    expect(near(alongRight, left->lateral),
+        "FOV framing must keep lateral at the FOV depth, not a shrunk radial depth");
+    const float dx = framed.position[0] - focus[0];
+    const float dy = framed.position[1] - focus[1];
+    const float dz = framed.position[2] - focus[2];
+    const float radial = std::sqrt(dx * dx + dy * dy + dz * dz);
+    expect(near(radial, std::sqrt(left->distance * left->distance +
+            left->lateral * left->lateral)),
+        "radial separation must be hypotenuse of view-axis depth and lateral");
+    expect(radial > left->distance + 1.0F,
+        "non-zero lateral must make radial larger than view-axis depth");
+    const auto wronglyRadial = centerBrowserCameraView(
+        frameBrowserCameraView(view, focus, left->distance, 0.0F), focus, left->lateral);
+    float wrongDepth = 0.0F;
+    for (int i = 0; i < 3; ++i) {
+        wrongDepth += (focus[i] - wronglyRadial.position[i]) * forward[i];
+    }
+    expect(wrongDepth < left->distance - 1.0F,
+        "routing FOV lateral through radial center must shrink view-axis depth");
+    expect(framed.position[0] > 0.0F,
+        "negative lateral must move the camera right so the actor sits left");
+    // At the kept view-axis depth, frameCenterX maps to the intended screen offset.
+    expect(near(alongRight / (fov.tanHalfWidth * depth), -0.5F),
+        "menu-right first composition must keep actor at frameCenterX 0.25");
+    const auto unchanged = frameBrowserCameraView(view, focus,
+        std::numeric_limits<float>::quiet_NaN(), 0.0F);
+    expect(unchanged == view, "invalid FOV distance must leave the view untouched");
+    expect(frameBrowserCameraView(view, focus, left->distance, 5000.1F) == view,
+        "positive out-of-range lateral must leave the view untouched");
+    expect(frameBrowserCameraView(view, focus, left->distance, -5000.1F) == view,
+        "negative out-of-range lateral must leave the view untouched");
+}
 void sessionRecallKeepsSidesSeparateAndClearsOnGameReset() {
     using namespace stui::native;
     BrowserCameraRecallStore recall;
@@ -252,6 +356,7 @@ int main() {
         capturedOffsetsSurviveCameraOwnershipCleanup();
         focusUsesBonesAndScaledBounds();
         worldCameraMotionIsContinuous();
+        fovFramingScalesWithFrustumAndSide();
         sessionRecallFollowsThePlayerWithoutKeepingWorldCoordinates();
         sessionRecallKeepsSidesSeparateAndClearsOnGameReset();
         std::cout << "PASS native browser camera controls\n";
