@@ -31,7 +31,8 @@ The native workflow currently supports:
 - DDS thumbnails from loose files and BSA archives;
 - configurable Tattoo Browser tattoos-per-row (3–8, default 4) with square cards;
 - automatic / manual thumbnail tier (64–512) and automatic disk-cache sizing
-  (in-game 1080p / 1440p / 4K acceptance still owner-gated);
+  with Cancel Build, Clear confirmation, and stage-timing logs (PR #30, #32, #33, #35;
+  in-game 1080p / 1440p / 4K acceptance still owner-gated);
 - apply and replace with explicit confirmation;
 - remove with synchronization retry behavior;
 - Edit Appearance for diffuse color and visible alpha;
@@ -136,7 +137,7 @@ Users can manage locked state and browse/apply tattoos outside the default domai
 
 ## vNext.3 — Actor Targeting
 
-**Status:** Implemented; explicit NPC in-game safety checks pending
+**Status:** Complete
 
 **Design:** `docs/superpowers/specs/2026-09-17-native-actor-targeting-design.md`
 
@@ -146,7 +147,7 @@ Move the native workflow beyond the hard-coded Player target while preserving th
 
 - [x] Player
 - [x] Nearby Actor snapshot (nearest-first, capped at 10)
-- [ ] Selected/explicit NPC — merged in PR #17; in-game checks 1–4 and 7 passed. Checks 5–6 (unloaded NPC and stale Refresh completion) remain deferred by user acceptance after merge.
+- [x] Selected/explicit NPC — merged in PR #17; all seven in-game checks passed (checks 1–4 and 7 before merge; checks 5–6 confirmed on 2026-10-15: unavailable NPC did not fall back to Player, and a stale Refresh result did not overwrite the newer selection; see `docs/superpowers/plans/archive/2026-10-15-explicit-npc-targeting.md`).
 - [x] Follower-oriented target convenience using the player-teammate flag — merged in PR #18; in-game discovery, Search, Refresh, Close, exact selection, and switching targets passed.
 
 ### Required safety work
@@ -227,10 +228,10 @@ supersedes that fixed density: player-chosen 3–8 columns (default 4), square
 cards, and an automatic/manual thumbnail tier with automatic disk-cache sizing.
 See `docs/plans/configurable-tattoos-per-row.md` and the Current gallery
 contract in `docs/superpowers/specs/2026-10-15-scrollable-tattoo-grid-design.md`.
-Code is on `main` via PR #30; in-game acceptance at 1080p / 1440p / 4K remains
-owner-gated. The catalog gallery still fits each DDS's visible alpha region into
-its card, with padding and a zoom limit; source textures and applied tattoos are
-unchanged.
+Code is on `main` via PR #30, #32, #33, and #35 (plan status synced in PR #36);
+in-game acceptance at 1080p / 1440p / 4K remains owner-gated. The catalog gallery
+still fits each DDS's visible alpha region into its card, with padding and a zoom
+limit; source textures and applied tattoos are unchanged.
 
 Clicking a tattoo shows an uncommitted preview on the exact Actor Target;
 Undo or Close restores the prior visual state. The actor-scoped transaction
@@ -240,9 +241,12 @@ Menu Framework launcher. Camera compatibility is a separate slice: SmoothCam
 ownership and a game-thread turntable were implemented and validated together.
 The first camera QA pass is limited to Player; selecting an NPC restores normal
 camera control while the NPC tattoo workflow remains available.
-The Player camera now has one initial framing request aimed at the open control
-area opposite the configured browser side, retaining the captured angle and
-distance. The user confirmed the Left and Right menu positions in-game.
+The Player camera initially used one side-aware framing request retaining the
+captured angle and distance; PR #34 (`5ce8d72`) upgraded automatic first-open
+Player framing to FOV-aware body-fill composition with perspective frustum
+validation and bounded lateral framing, and reasserts the owned free-camera pose
+via `PlayerCamera::Update()` on each write. The user confirmed the Left and Right
+menu positions in-game.
 The user confirmed camera close/restore and SmoothCam behavior in game on
 2026-10-18. The final pass also covered the first gesture on both menu sides
 with SmoothCam without a reported issue.
@@ -267,38 +271,35 @@ no session view is remembered; later openings recall that side's last view.
 
 ---
 
-## Next delivery — v1.8.0 Beta 2
+## Delivery record — v1.8.0 Beta 2 & v1.8.0
 
-**Status:** PR #21 merged and hosted CI passed. `v1.8.0-beta.1` is already
-published; Beta 2 release preparation remains. The
-focused [integration plan](docs/superpowers/plans/active/2026-10-18-vnext5-integration-beta2.md)
-tracks branch review, a pull request, hosted CI, separate merge and tag approval,
-and a smoke test of the hosted artifact. The user-approved 2026-10-31 follow-up adds a bounded Thumbnail disk cache limit
-(128/256/512/1024 MiB, default 256), Reset to default, and scheduled pruning; GPU
-budgets stay unchanged. See the [design](docs/superpowers/specs/2026-10-31-thumbnail-disk-cache-limit-design.md)
-and [active plan](docs/superpowers/plans/active/2026-10-31-thumbnail-disk-cache-limit.md).
+**Status:** Complete — `v1.8.0-beta.2` and `v1.8.0` are tagged and shipped.
+PR #21 and PR #22 merged and hosted CI passed. The focused
+[integration plan](docs/superpowers/plans/archive/2026-10-18-vnext5-integration-beta2.md)
+tracked branch review, pull request, hosted CI, release tagging, and artifact
+smoke testing. The 2026-10-31 follow-up initially shipped a bounded Thumbnail
+disk cache limit (`128/256/512/1024 MiB`, default `256`) with pruning (later
+superseded by Phase 2 automatic sizing up to `1024 MiB` and manual overrides up
+to `4096 MiB` in PR #30/#32/#33); GPU budgets stay unchanged. See the
+[design](docs/superpowers/specs/2026-10-31-thumbnail-disk-cache-limit-design.md)
+and [archived plan](docs/superpowers/plans/archive/2026-10-31-thumbnail-disk-cache-limit.md).
 The same approved follow-up persists Thumbnail BG and separate Left/Right Player
 Browser views, with Reset saved Player views to restore initial-framing behavior.
 See the [design](docs/superpowers/specs/2026-10-31-browser-preference-persistence-design.md)
-and [active plan](docs/superpowers/plans/active/2026-10-31-browser-preference-persistence.md).
+and [archived plan](docs/superpowers/plans/archive/2026-10-31-browser-preference-persistence.md).
 
 ---
 
 ## UI localization — language switching
 
-**Status:** Implementation proposed; Windows CI and in-game acceptance pending.
+**Status:** Complete — merged via PR #23 and PR #26, shipped in `v1.8.0`.
 
 Add a launcher language selector for English, Simplified Chinese, Korean and
 Japanese, with persisted selection, external UTF-8 catalogs and English
 fallback. Keep runtime identifiers and pack/user content unchanged. Font glyphs
-remain owned by SKSE Menu Framework. This user-requested presentation feature
-is separate from Beta 2 release preparation.
+remain owned by SKSE Menu Framework.
 
-**Plan:** [Language switching](docs/superpowers/plans/active/2026-11-02-language-switching.md)
-
-Acceptance on Windows: build Debug/Release, run CTest and release-tool tests,
-switch all four languages and restart to verify persistence; inspect CJK fonts,
-long labels, popup actions, filters, previews and actor/pack names in game.
+**Plan:** [Language switching](docs/superpowers/plans/archive/2026-11-02-language-switching.md)
 
 ---
 
@@ -308,9 +309,10 @@ These are candidates, not committed milestones. Evaluate them against the
 accepted vNext.5 interaction; the [SlavetatsUIPzx settings comparison](docs/superpowers/research/2026-10-17-slavetatsuipzx-settings.md)
 records the reference behavior and source links.
 
-- **Click preview toggle:** Consider an off switch if users need to select catalog
-  cards without temporary visual changes. Validate Save, Undo, and save/co-save/reload
-  isolation first; a toggle must not conceal an unsafe preview implementation.
+- **Click preview toggle (implemented):** The launcher **Live Preview** toggle
+  (`LivePreviewSetting`) is already implemented on `main` (PR #30), allowing
+  users to disable or enable click-to-preview while keeping Save, Undo, and
+  save/co-save isolation intact.
 - **Additional camera controls:** Consider saved offset, zoom, FOV, or rotation
   defaults only if framing plus Center/Reset View proves insufficient. Avoid a
   large settings panel without a demonstrated need.
@@ -352,22 +354,26 @@ Do not let these distract from the active milestone without an explicit roadmap 
 
 ## Approved follow-up — Thumbnail clarity (2026-11-02)
 
-In progress on the UI improvements worktree, independently of localization PR #23.
-Preserve the 192-pixel maximum and cache budgets while cropping visible source
-content before reduction. The user promoted this follow-up while localization
-acceptance continues in a separate chat. See
-`docs/superpowers/plans/active/2026-11-02-thumbnail-clarity.md`.
+**Status:** Complete (merged and later superseded by Phase 2 `thumbnail-v9:` /
+`STUITH9` 64–512 tiers in PR #30/#32/#33). Cropped visible source content before
+reduction while preserving thumbnail cache budgets. See
+`docs/superpowers/plans/archive/2026-11-02-thumbnail-clarity.md`.
 
 ## Approved follow-up — Browser performance (2026-11-07)
 
-User authorized a codebase-wide performance follow-up independently of PR #23.
-See [design](docs/superpowers/specs/2026-11-07-browser-performance-design.md) and
-[plan](docs/superpowers/plans/active/2026-11-07-browser-performance.md). Implementation and automated validation are complete locally; commit/PR approval and in-game acceptance remain pending.
+**Status:** Complete (merged via PR #25 and further evolved by PR #30, #32, #33,
+and #35). See [design](docs/superpowers/specs/2026-11-07-browser-performance-design.md)
+and [archived plan](docs/superpowers/plans/archive/2026-11-07-browser-performance.md).
 
 ## Approved follow-up — Configurable tattoos per row + thumbnail tier (2026-11-26)
 
 Owner decisions and plan: [configurable-tattoos-per-row](docs/plans/configurable-tattoos-per-row.md).
 Phase 1 (3–8 cards per row, square cards) and Phase 2 (automatic/manual tier,
 automatic disk limit, no cache wipe on per-row change) are implemented on `main`
-via PR #30. Automated tests cover settings and tier policy. Milestone checkbox
-for full completion waits on the owner's in-game pass at 1080p, 1440p, and 4K.
+via PR #30, followed by PR #32 (queue-rejection retry fix and spec sync), PR #33
+(Cancel Thumbnail Cache Build, Clear confirmation modal, busy-state control
+locking, skip of redundant post-store decode), PR #35 (stage timers and sampled
+SKSE logs for cache-build profiling), and PR #36 (plan status sync). Automated
+tests cover settings, tier policy, and cache build/cancel behavior. Milestone
+checkbox for full completion waits on the owner's in-game pass at 1080p, 1440p,
+and 4K.
