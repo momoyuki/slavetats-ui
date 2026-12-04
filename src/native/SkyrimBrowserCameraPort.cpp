@@ -207,9 +207,10 @@ bool SkyrimBrowserCameraPort::begin(std::uint32_t formId, bool menuOnRight) {
     if (!m_impl->root || !m_impl->rendered) { restore(); return false; }
     free->SetInputEventHandlingEnabled(false);
     if (auto* controls=RE::PlayerControls::GetSingleton()) {
-        m_impl->savedBlockInput=controls->blockPlayerInput;
+        auto& controlsData=controls->GetRuntimeData();
+        m_impl->savedBlockInput=controlsData.blockPlayerInput;
         m_impl->inputCaptured=true;
-        controls->blockPlayerInput=true;
+        controlsData.blockPlayerInput=true;
     }
     free->translation={m_impl->view.position[0],m_impl->view.position[1],
         m_impl->view.position[2]};
@@ -300,7 +301,7 @@ bool SkyrimBrowserCameraPort::control(const BrowserCameraMotion& motion) {
     camera->rotationInput={0,0};
     camera->translationInput={0,0,0};
     camera->zoomInput=0;
-    if (auto* controls=RE::PlayerControls::GetSingleton()) controls->blockPlayerInput=true;
+    if (auto* controls=RE::PlayerControls::GetSingleton()) controls->GetRuntimeData().blockPlayerInput=true;
     // Reassert every owned game-thread write so paused/unpaused Menu Framework
     // frames cannot leave the free-camera pose drifted by other systems.
     camera->Update();
@@ -357,7 +358,7 @@ void SkyrimBrowserCameraPort::restore() {
     }
     if (m_impl->inputCaptured) {
         if (auto* controls=RE::PlayerControls::GetSingleton())
-            controls->blockPlayerInput=m_impl->savedBlockInput;
+            controls->GetRuntimeData().blockPlayerInput=m_impl->savedBlockInput;
     }
     m_impl->inputCaptured=false;
     m_impl->active=false;
