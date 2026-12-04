@@ -230,4 +230,47 @@ BrowserCameraView centerBrowserCameraView(
     for(int i=0;i<3;++i) result.position[i]=focus[i]-forward[i]*depth-right[i]*lateral;
     return result;
 }
+float browserCameraBodyHeight(const BrowserCameraLandmarks& g) noexcept {
+    const auto head = validBone(g.head);
+    const auto feet = midpoint(g.leftFoot, g.rightFoot);
+    if (head && feet) {
+        const float height = std::abs((*head)[2] - (*feet)[2]);
+        if (std::isfinite(height) && height > 1.0F) return height;
+    }
+    if (std::isfinite(g.boundsRadius) && g.boundsRadius > 1.0F) return g.boundsRadius * 2.0F;
+    return 0.0F;
+}
+std::optional<BrowserCameraFovFraming> computeBrowserCameraFovFraming(
+    BrowserCameraFov fov, float bodyHeight, float zoom, float frameCenterX,
+    float bodyFill) noexcept {
+    if (!std::isfinite(fov.tanHalfWidth) || !std::isfinite(fov.tanHalfHeight) ||
+        fov.tanHalfWidth <= 0.0F || fov.tanHalfHeight <= 0.0F ||
+        !std::isfinite(bodyHeight) || bodyHeight <= 1.0F ||
+        !std::isfinite(zoom) || zoom < 0.35F || zoom > 1.5F ||
+        !std::isfinite(frameCenterX) || frameCenterX <= 0.0F || frameCenterX >= 1.0F ||
+        !std::isfinite(bodyFill) || bodyFill <= 0.0F || bodyFill > 1.0F) {
+        return std::nullopt;
+    }
+    const float distance = bodyHeight * 0.5F / (bodyFill * fov.tanHalfHeight) * zoom;
+    if (!std::isfinite(distance) || distance < 5.0F || distance > 5000.0F) return std::nullopt;
+    // frameCenterX 0..1 → screenPosition -1..1; lateral matches centerBrowserCameraView sign.
+    const float screenPosition = frameCenterX * 2.0F - 1.0F;
+    const float lateral = screenPosition * fov.tanHalfWidth * distance;
+    if (!std::isfinite(lateral)) return std::nullopt;
+    return BrowserCameraFovFraming{distance, lateral};
+}
+BrowserCameraView frameBrowserCameraView(
+    const BrowserCameraView& view, const CameraVector& focus, float distance,
+    float lateral) noexcept {
+    if (!finiteVector(view.position) || !finiteVector(focus) ||
+        !std::isfinite(view.yaw) || !std::isfinite(view.pitch) ||
+        !std::isfinite(distance) || distance < 5.0F || distance > 5000.0F ||
+        !std::isfinite(lateral)) {
+        return view;
+    }
+    const auto forward = browserCameraForward(view);
+    BrowserCameraView placed = view;
+    for (int i = 0; i < 3; ++i) placed.position[i] = focus[i] - forward[i] * distance;
+    return centerBrowserCameraView(placed, focus, lateral);
+}
 }  // namespace stui::native

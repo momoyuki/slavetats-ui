@@ -240,23 +240,43 @@ bool SkyrimBrowserCameraPort::control(const BrowserCameraMotion& motion) {
         m_impl->baseFocus=m_impl->openingPivot;
     } else if (motion.focus!=BrowserCameraFocus::none) {
         auto* actor=RE::TESForm::LookupByID<RE::Actor>(m_impl->formId);
-        if (const auto focus=resolveBrowserCameraFocus(captureLandmarks(actor),motion.focus)) {
+        const auto landmarks=captureLandmarks(actor);
+        if (const auto focus=resolveBrowserCameraFocus(landmarks,motion.focus)) {
             m_impl->pivot=*focus;
             m_impl->baseFocus=*focus;
-            const auto& p=m_impl->view.position;
-            const float dx=p[0]-(*focus)[0],dy=p[1]-(*focus)[1],dz=p[2]-(*focus)[2];
-            const float distance=std::sqrt(dx*dx+dy*dy+dz*dz);
-            RE::NiPoint3 origin,direction;
-            float lateral=0;
             const float screenX=std::isfinite(motion.frameCenterX)
                 ? std::clamp(motion.frameCenterX,0.05F,0.95F) : (m_impl->menuOnRight ? 0.25F : 0.75F);
-            if (m_impl->rendered->WindowPointToRay(static_cast<int>(screenX*1024),512,
-                    origin,direction,1024,1024)) {
-                const float length=direction.Length();
-                if (length>0) lateral=distance*(direction.x*std::cos(m_impl->view.yaw)-
-                    direction.y*std::sin(m_impl->view.yaw))/length;
+            bool framed=false;
+            // Automatic first composition uses FOV body-fill distance + lateral.
+            // Explicit Center keeps the captured distance and ray-based lateral.
+            if (motion.initialFrame && !m_impl->recalledOpening) {
+                BrowserCameraFov fov;
+                if (m_impl->rendered) {
+                    const auto& frustum=m_impl->rendered->GetRuntimeData2().viewFrustum;
+                    if (frustum.fRight > 0.0F) fov.tanHalfWidth = frustum.fRight;
+                    if (frustum.fTop > 0.0F) fov.tanHalfHeight = frustum.fTop;
+                }
+                if (const auto framing=computeBrowserCameraFovFraming(
+                        fov, browserCameraBodyHeight(landmarks), 1.0F, screenX)) {
+                    m_impl->view=frameBrowserCameraView(
+                        m_impl->view, *focus, framing->distance, framing->lateral);
+                    framed=true;
+                }
             }
-            m_impl->view=centerBrowserCameraView(m_impl->view,*focus,lateral);
+            if (!framed) {
+                const auto& p=m_impl->view.position;
+                const float dx=p[0]-(*focus)[0],dy=p[1]-(*focus)[1],dz=p[2]-(*focus)[2];
+                const float distance=std::sqrt(dx*dx+dy*dy+dz*dz);
+                RE::NiPoint3 origin,direction;
+                float lateral=0;
+                if (m_impl->rendered->WindowPointToRay(static_cast<int>(screenX*1024),512,
+                        origin,direction,1024,1024)) {
+                    const float length=direction.Length();
+                    if (length>0) lateral=distance*(direction.x*std::cos(m_impl->view.yaw)-
+                        direction.y*std::sin(m_impl->view.yaw))/length;
+                }
+                m_impl->view=centerBrowserCameraView(m_impl->view,*focus,lateral);
+            }
         }
     } else {
         applyBrowserCameraMotion(m_impl->view,m_impl->pivot,motion);
@@ -281,7 +301,9 @@ bool SkyrimBrowserCameraPort::control(const BrowserCameraMotion& motion) {
     camera->translationInput={0,0,0};
     camera->zoomInput=0;
     if (auto* controls=RE::PlayerControls::GetSingleton()) controls->blockPlayerInput=true;
-    if (auto* ui=RE::UI::GetSingleton(); ui && ui->GameIsPaused()) camera->Update();
+    // Reassert every owned game-thread write so paused/unpaused Menu Framework
+    // frames cannot leave the free-camera pose drifted by other systems.
+    camera->Update();
     return true;
 }
 

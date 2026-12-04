@@ -64,6 +64,24 @@ void applyBrowserCameraMotion(BrowserCameraView& view, CameraVector& focus,
     const BrowserCameraMotion& motion) noexcept;
 [[nodiscard]] BrowserCameraView centerBrowserCameraView(
     const BrowserCameraView& view, const CameraVector& focus, float lateralDistance) noexcept;
+// Live frustum tangents of half FOV (width/height). Invalid values are rejected by framing helpers.
+struct BrowserCameraFov {
+    float tanHalfWidth{0.9F};
+    float tanHalfHeight{0.55F};
+};
+// Pure FOV framing for automatic initial Whole-body composition.
+struct BrowserCameraFovFraming {
+    float distance{};
+    float lateral{};
+};
+[[nodiscard]] float browserCameraBodyHeight(const BrowserCameraLandmarks& geometry) noexcept;
+[[nodiscard]] std::optional<BrowserCameraFovFraming> computeBrowserCameraFovFraming(
+    BrowserCameraFov fov, float bodyHeight, float zoom, float frameCenterX,
+    float bodyFill = 0.85F) noexcept;
+// Keep yaw/pitch; place the camera at FOV distance with side lateral around focus.
+[[nodiscard]] BrowserCameraView frameBrowserCameraView(
+    const BrowserCameraView& view, const CameraVector& focus, float distance,
+    float lateral) noexcept;
 [[nodiscard]] std::optional<BrowserCameraPan> browserCameraPanFromFocus(
     const BrowserCameraView& view, const CameraVector& pivot,
     const CameraVector& baseFocus) noexcept;

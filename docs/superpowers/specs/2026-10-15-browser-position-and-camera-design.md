@@ -158,6 +158,20 @@ camera diagnostics before adding explicit goal placement or distance settings.
 - https://github.com/pethzero/SlavetatsUIPzx/blob/main/src/tattoo_browser.cpp
 - https://github.com/mwilsnd/SkyrimSE-SmoothCam/blob/master/SmoothCam/include/SmoothCamAPI.h
 
+## FOV-aware initial framing — 2026-12-04
+
+Automatic Player Whole-body composition (first open of a menu side with no
+recalled preference) may use a pure FOV helper: live `WorldRootCamera` frustum
+tangents, actor body height from head/feet bones or bounds diameter, and the
+side `frameCenterX` produce distance and lateral offset. Yaw and pitch still
+come from the captured opening view. Explicit Center keeps the previous
+distance-preserving ray lateral path. Reset still restores the opening
+snapshot captured before composition. Preference recall still skips automatic
+composition. SmoothCam lease, Player-only ownership, control-frame gestures,
+and gallery wheel isolation are unchanged. While a free-camera session is
+owned, each game-thread control write reasserts translation/rotation and calls
+`PlayerCamera::Update()` so Menu Framework frames cannot leave the pose drifted.
+
 ## Inspectable initial Pan — 2026-10-17
 
 Show Current Pan X/Y in the in-browser camera controls. These are the current
