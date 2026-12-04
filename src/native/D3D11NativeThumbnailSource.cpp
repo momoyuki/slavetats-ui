@@ -217,27 +217,62 @@ bool D3D11NativeThumbnailSource::clearDiskCache() {
 }
 
 bool D3D11NativeThumbnailSource::prepareDiskCache(std::string_view texturePath) {
+    const auto report = [this, texturePath](NativeThumbnailTimingStage stage,
+                            std::chrono::steady_clock::time_point start) {
+        if (m_timingObserver) {
+            const auto elapsed = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - start).count();
+            m_timingObserver(texturePath, stage, elapsed);
+        }
+    };
     if (!m_diskCache) return false;
     std::size_t maxSize = 0;
     {
         std::scoped_lock lock(m_mutex);
         maxSize = m_maxThumbnailSize;
-        if (auto cached = m_diskCache->load(texturePath);
-            cached && textures::decodeDds(*cached)) return true;
+        const auto lookupStart = std::chrono::steady_clock::now();
+        auto cached = m_diskCache->load(texturePath);
+        report(NativeThumbnailTimingStage::diskLookup, lookupStart);
+        if (cached) {
+            const auto decodeStart = std::chrono::steady_clock::now();
+            const bool valid = textures::decodeDds(*cached).has_value();
+            report(NativeThumbnailTimingStage::decode, decodeStart);
+            if (valid) return true;
+        }
     }
     textures::TextureResolveResult resolved =
         std::unexpected(textures::TextureResolveError::readFailed);
     try {
+        const auto resolveStart = std::chrono::steady_clock::now();
         resolved = m_resolver.resolve(texturePath, m_archiveReader);
+        report(NativeThumbnailTimingStage::resolve, resolveStart);
         if (!resolved) return false;
         // Encode against the size captured at start. If Cancel + a tier change
         // lands before store, abort so old pixels cannot land under the new key.
-        auto thumbnail = textures::makeCachedThumbnailDds(resolved->bytes, maxSize);
+        auto thumbnail = textures::makeCachedThumbnailDds(resolved->bytes, maxSize,
+            [this, texturePath](textures::CachedThumbnailTimingStage stage, double elapsedMs) {
+                if (!m_timingObserver) return;
+                NativeThumbnailTimingStage mapped = NativeThumbnailTimingStage::decode;
+                switch (stage) {
+                case textures::CachedThumbnailTimingStage::decode:
+                    mapped = NativeThumbnailTimingStage::decode;
+                    break;
+                case textures::CachedThumbnailTimingStage::resize:
+                    mapped = NativeThumbnailTimingStage::resize;
+                    break;
+                case textures::CachedThumbnailTimingStage::encode:
+                    mapped = NativeThumbnailTimingStage::encode;
+                    break;
+                }
+                m_timingObserver(texturePath, mapped, elapsedMs);
+            });
         if (!thumbnail) return false;
         std::scoped_lock lock(m_mutex);
         if (m_maxThumbnailSize != maxSize) return false;
+        const auto storeStart = std::chrono::steady_clock::now();
         m_diskCache->store(resolved->normalizedPath, *thumbnail);
         m_cachedDiskBytes.store(m_diskCache->bytes());
+        report(NativeThumbnailTimingStage::store, storeStart);
         // Freshly encoded DDS is already valid; skip a second load+decode.
         // Corrupt-cache regeneration stays on the load-before-resolve path above.
         return true;
@@ -263,6 +298,13 @@ void D3D11NativeThumbnailSource::setThumbnailMaxSize(std::size_t maxThumbnailSiz
 
 std::size_t D3D11NativeThumbnailSource::thumbnailMaxSize() const noexcept {
     return m_maxThumbnailSize;
+}
+
+void D3D11NativeThumbnailSource::reportTiming(std::string_view texturePath,
+    NativeThumbnailTimingStage stage, double elapsedMs) {
+    if (m_timingObserver) {
+        m_timingObserver(texturePath, stage, elapsedMs);
+    }
 }
 
 bool D3D11NativeThumbnailSource::available() const noexcept {

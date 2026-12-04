@@ -12,6 +12,7 @@
 #include "native/NativeSlotWorkflowRuntime.h"
 #include "native/NearbyActorProvider.h"
 #include "native/D3D11NativeThumbnailSource.h"
+#include "native/CacheBuildPerfLog.h"
 #include "native/NativeThumbnailRuntime.h"
 #include "native/OfficialMenuFrameworkAdapter.h"
 #include "runtime/ApplicationRuntime.h"
@@ -211,6 +212,41 @@ struct LatentApplyHookInstaller {
             [] { return g_applicationRuntime.runtime().pollLatentLoadoutRestore(); });
     }
 } g_latentApplyHookInstaller;
+
+native::CacheBuildPerfLog g_cacheBuildPerfLog(
+    [](const native::CacheBuildPerfLog::ItemSample& sample) {
+        logger::info(
+            "SlaveTatsUI cache-build sample path='{}' ms queue={:.1f} diskLookup={:.1f} "
+            "resolve={:.1f} decode={:.1f} resize={:.1f} encode={:.1f} store={:.1f}",
+            native::sanitizeForLog(sample.path),
+            sample.hasQueueWait ? sample.queueWait : -1.0,
+            sample.hasDiskLookup ? sample.diskLookup : -1.0,
+            sample.hasResolve ? sample.resolve : -1.0,
+            sample.hasDecode ? sample.decode : -1.0,
+            sample.hasResize ? sample.resize : -1.0,
+            sample.hasEncode ? sample.encode : -1.0,
+            sample.hasStore ? sample.store : -1.0);
+    },
+    [](const native::CacheBuildPerfLog::BuildSummary& summary) {
+        logger::info(
+            "SlaveTatsUI cache-build summary completed={} failed={} cancelled={} "
+            "items_timed={} avg_ms queue={:.1f} diskLookup={:.1f} resolve={:.1f} "
+            "decode={:.1f} resize={:.1f} encode={:.1f} store={:.1f}",
+            summary.status.completed,
+            summary.status.failed,
+            summary.status.cancelled,
+            summary.itemsTimed,
+            summary.avgQueueWait,
+            summary.avgDiskLookup,
+            summary.avgResolve,
+            summary.avgDecode,
+            summary.avgResize,
+            summary.avgEncode,
+            summary.avgStore);
+        if (auto log = spdlog::default_logger()) {
+            log->flush();
+        }
+    });
 }
 
 std::unique_ptr<native::NativeThumbnailRuntime> makeUnavailableNativeThumbnailRuntime(
@@ -453,24 +489,40 @@ static void onSKSEMessage(SKSE::MessagingInterface::Message* msg) {
                         }
                         logger::warn(
                             "SlaveTatsUI: native thumbnail failed: path='{}', stage={}",
-                            texturePath,
+                            native::sanitizeForLog(texturePath),
                             stageName);
                     },
                     g_thumbnailDiskCacheDirectory,
                     [](std::string_view texturePath, native::NativeThumbnailTimingStage stage,
                         double elapsedMs) {
-                        // Sample build/browse hotspots without flooding the SKSE log.
+                        // Disk-cache Build samples are grouped under cache-build tags.
+                        if (g_cacheBuildPerfLog.noteStage(texturePath, stage, elapsedMs)) {
+                            return;
+                        }
+                        // Sample browse hotspots without flooding the SKSE log.
                         static std::atomic_uint64_t sample{};
                         const auto n = sample.fetch_add(1, std::memory_order_relaxed);
                         const bool interesting = elapsedMs >= 40.0 || (n % 50) == 0;
                         if (!interesting) return;
                         std::string_view stageName = "unknown";
                         switch (stage) {
+                        case native::NativeThumbnailTimingStage::queueWait:
+                            stageName = "queueWait";
+                            break;
                         case native::NativeThumbnailTimingStage::diskLookup:
                             stageName = "diskLookup";
                             break;
                         case native::NativeThumbnailTimingStage::resolve:
                             stageName = "resolve";
+                            break;
+                        case native::NativeThumbnailTimingStage::decode:
+                            stageName = "decode";
+                            break;
+                        case native::NativeThumbnailTimingStage::resize:
+                            stageName = "resize";
+                            break;
+                        case native::NativeThumbnailTimingStage::encode:
+                            stageName = "encode";
                             break;
                         case native::NativeThumbnailTimingStage::prepare:
                             stageName = "prepare";
@@ -484,7 +536,7 @@ static void onSKSEMessage(SKSE::MessagingInterface::Message* msg) {
                         }
                         logger::info(
                             "SlaveTatsUI: thumbnail timing path='{}' stage={} ms={:.1f}",
-                            texturePath,
+                            native::sanitizeForLog(texturePath),
                             stageName,
                             elapsedMs);
                     });
@@ -493,7 +545,9 @@ static void onSKSEMessage(SKSE::MessagingInterface::Message* msg) {
                     [taskInterface](native::NativeThumbnailTask task) {
                         taskInterface->AddTask(std::move(task));
                     },
-                    [] { return textures::TextureCacheClock::now(); }, true);
+                    [] { return textures::TextureCacheClock::now(); },
+                    true,
+                    g_cacheBuildPerfLog.makeBuildHooks());
                 if (!g_nativeThumbnailRuntime->requestDiskCacheLimit(g_thumbnailCacheSetting->limitMiB())) {
                     logger::warn("SlaveTatsUI: could not schedule stored thumbnail disk cache limit");
                 }

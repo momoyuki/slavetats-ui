@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -37,9 +38,19 @@ struct D3D11Texture {
 [[nodiscard]] D3D11Texture::UvBounds visibleBc3AlphaBounds(
     std::span<const std::uint8_t> blocks, std::size_t width,
     std::size_t height, std::size_t rowPitch) noexcept;
+enum class CachedThumbnailTimingStage {
+    decode,
+    resize,
+    encode,
+};
+
+using CachedThumbnailTimingObserver =
+    std::function<void(CachedThumbnailTimingStage, double)>;
+
 [[nodiscard]] std::optional<std::vector<std::uint8_t>> makeCachedThumbnailDds(
     std::span<const std::uint8_t> ddsBytes,
-    std::size_t maxThumbnailSize = 192);
+    std::size_t maxThumbnailSize = 192,
+    const CachedThumbnailTimingObserver& timingObserver = {});
 
 using D3D11TextureResult = std::expected<D3D11Texture, D3D11TextureError>;
 

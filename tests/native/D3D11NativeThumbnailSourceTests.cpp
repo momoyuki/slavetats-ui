@@ -499,12 +499,46 @@ void reportsDiskLookupAndUploadTiming() {
             stages.push_back(stage);
         });
     expect(source.prepareDiskCache("Pack/timed.dds"), "timing fixture should prebuild");
+    stages.clear();
     expect(source.load("Pack/timed.dds", [] { return true; }, {}).has_value(),
         "cached thumbnail should upload");
     expect(stages == std::vector<stui::native::NativeThumbnailTimingStage>{
             stui::native::NativeThumbnailTimingStage::diskLookup,
             stui::native::NativeThumbnailTimingStage::upload},
         "cache hit should report disk read and GPU upload separately");
+}
+
+void prepareDiskCacheReportsStageTimings() {
+    TemporaryDirectory directory;
+    const auto device = createDevice();
+    const auto dds = makeLargeBc3Dds();
+    std::vector<stui::native::NativeThumbnailTimingStage> stages;
+    D3D11NativeThumbnailSource source(directory.path() / "loose", device.Get(),
+        12, 2min, [&](std::string_view) { return TextureBytesResult(dds); },
+        {}, directory.path() / "cache",
+        [&](std::string_view path, stui::native::NativeThumbnailTimingStage stage,
+            double elapsedMs) {
+            expect(path == "Pack/prepare-timed.dds" && elapsedMs >= 0.0,
+                "prepare timing should identify a nonnegative phase duration");
+            stages.push_back(stage);
+        });
+    expect(source.prepareDiskCache("Pack/prepare-timed.dds"),
+        "miss path should prepare a cache entry");
+    expect(stages == std::vector<stui::native::NativeThumbnailTimingStage>{
+            stui::native::NativeThumbnailTimingStage::diskLookup,
+            stui::native::NativeThumbnailTimingStage::resolve,
+            stui::native::NativeThumbnailTimingStage::decode,
+            stui::native::NativeThumbnailTimingStage::resize,
+            stui::native::NativeThumbnailTimingStage::encode,
+            stui::native::NativeThumbnailTimingStage::store},
+        "prepare miss should split resolve/decode/resize/encode/store");
+    stages.clear();
+    expect(source.prepareDiskCache("Pack/prepare-timed.dds"),
+        "second prepare should hit disk");
+    expect(stages == std::vector<stui::native::NativeThumbnailTimingStage>{
+            stui::native::NativeThumbnailTimingStage::diskLookup,
+            stui::native::NativeThumbnailTimingStage::decode},
+        "prepare hit should separate disk lookup from validation decode");
 }
 
 void diskLookupSerializesLimitPruning() {
@@ -516,11 +550,13 @@ void diskLookupSerializesLimitPruning() {
     auto result = completed.get_future();
     std::jthread limiter;
     bool serialized = false;
+    bool armLoadTiming = false;
     D3D11NativeThumbnailSource* sourcePointer = nullptr;
     D3D11NativeThumbnailSource source(directory.path() / "loose", device.Get(),
         12, 2min, [&](std::string_view) { return TextureBytesResult(dds); },
         {}, directory.path() / "cache",
         [&](std::string_view, stui::native::NativeThumbnailTimingStage stage, double) {
+            if (!armLoadTiming) return;
             if (stage != stui::native::NativeThumbnailTimingStage::diskLookup) return;
             limiter = std::jthread([&] {
                 started.set_value();
@@ -531,6 +567,7 @@ void diskLookupSerializesLimitPruning() {
         });
     sourcePointer = &source;
     expect(source.prepareDiskCache("Pack/serialized.dds"), "disk fixture should prebuild");
+    armLoadTiming = true;
     const auto loaded = source.load("Pack/serialized.dds", [] { return true; }, {});
     limiter.join();
     expect(loaded.has_value() && result.get(), "load and deferred prune should both succeed");
@@ -722,6 +759,8 @@ int main() {
         prebuildRepairsCorruptDiskEntry);
     failures += run("reports disk lookup and upload timing",
         reportsDiskLookupAndUploadTiming);
+    failures += run("prepare disk cache reports stage timings",
+        prepareDiskCacheReportsStageTimings);
     failures += run("prebuilt BC7 loads small texture",
         prebuiltBc7LoadsSmallTextureWithoutSecondArchiveRead);
     failures += run("disk cache evicts oldest files at byte budget",

@@ -122,6 +122,7 @@ set(headers
     src/native/NativeSlotWorkflowRuntime.h
     src/native/NativeThumbnailController.h
     src/native/NativeThumbnailRuntime.h
+    src/native/CacheBuildPerfLog.h
     src/native/D3D11NativeThumbnailSource.h
     src/core/ITattooRuntime.h
     src/core/SlaveTatsService.h

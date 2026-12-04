@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <span>
@@ -357,6 +358,23 @@ int main() {
         cachedMetadata.height != 192 || cachedMetadata.mipLevels != 1 ||
         cachedMetadata.format != DXGI_FORMAT_R8G8B8A8_UNORM) {
         std::cerr << "FAIL BC7 cache should use a 192px decompressed mip\n";
+        return 1;
+    }
+
+    std::vector<stui::textures::CachedThumbnailTimingStage> stages;
+    const auto timed = stui::textures::makeCachedThumbnailDds(bc7Bytes, 192,
+        [&](stui::textures::CachedThumbnailTimingStage stage, double elapsedMs) {
+            if (elapsedMs < 0.0) {
+                std::cerr << "FAIL cached thumbnail stage ms must be nonnegative\n";
+                std::exit(1);
+            }
+            stages.push_back(stage);
+        });
+    if (!timed || stages != std::vector<stui::textures::CachedThumbnailTimingStage>{
+            stui::textures::CachedThumbnailTimingStage::decode,
+            stui::textures::CachedThumbnailTimingStage::resize,
+            stui::textures::CachedThumbnailTimingStage::encode}) {
+        std::cerr << "FAIL makeCachedThumbnailDds should report decode/resize/encode\n";
         return 1;
     }
 

@@ -69,6 +69,24 @@ void rejectsPathsOutsideTattooRoot() {
     }
 }
 
+void rejectsControlCharactersAndNulInNormalize() {
+    for (const std::string_view path : std::initializer_list<std::string_view>{
+             std::string_view("Pack/mark.dds\0evil", 18),
+             "Pack/mark\r\nforged.dds",
+             "Pack/mark\nforged.dds",
+             "Pack/mark\rforged.dds",
+             "Pack/mark\tforged.dds",
+             "Pack/mark\x1b[31m.dds",
+             "Pack/mark\x7f.dds"}) {
+        expect(TextureResolver::normalize(path) ==
+                std::unexpected(TextureResolveError::invalidPath),
+            "expected control character or NUL in texture path rejected");
+    }
+    const auto withSpace = TextureResolver::normalize("Pack Name/Sub Folder/mark 1.dds");
+    expect(withSpace && *withSpace == "Pack Name\\Sub Folder\\mark 1.dds",
+        "expected printable ASCII spaces in texture path accepted");
+}
+
 void separatesTypedResourceIdentities() {
     using stui::textures::TextureResourceKind;
     const auto catalog = TextureResolver::resource(TextureResourceKind::catalog, "mark.dds");
@@ -318,6 +336,9 @@ int main() {
     failures += run("bounds loose texture allocations", rejectsOversizedLooseFileBeforeRead);
     failures += run("normalizes relative texture path", normalizesRelativeTattooTexturePath);
     failures += run("rejects paths outside tattoo root", rejectsPathsOutsideTattooRoot);
+    failures += run(
+        "rejects control characters and NUL in normalize",
+        rejectsControlCharactersAndNulInNormalize);
     failures += run("separates typed resource identities", separatesTypedResourceIdentities);
     failures += run("matches only validated external properties", matchesOnlyValidatedExternalProperties);
     failures += run("validates external texture resources", validatesExternalTextureResources);

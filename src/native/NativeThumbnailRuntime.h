@@ -6,6 +6,7 @@
 #include "core/TextureResource.h"
 
 #include <atomic>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -21,6 +22,23 @@ using NativeThumbnailTask = std::function<void()>;
 using NativeThumbnailScheduler = std::function<void(NativeThumbnailTask)>;
 using NativeThumbnailNow = std::function<textures::TextureCacheTimePoint()>;
 using NativeThumbnailCancellationCheck = std::function<bool()>;
+
+// Stage timings for browse load and disk-cache prepare. Prefer extending this
+// seam over a parallel metrics pipeline.
+enum class NativeThumbnailTimingStage {
+    queueWait,
+    diskLookup,
+    resolve,
+    decode,
+    resize,
+    encode,
+    prepare,
+    upload,
+    store,
+};
+
+using NativeThumbnailTimingObserver =
+    std::function<void(std::string_view, NativeThumbnailTimingStage, double)>;
 
 class NativeThumbnailTextureSource {
 public:
@@ -42,6 +60,8 @@ public:
     [[nodiscard]] virtual std::uintmax_t diskCacheBytes() const { return 0; }
     virtual void setThumbnailMaxSize(std::size_t) {}
     [[nodiscard]] virtual std::size_t thumbnailMaxSize() const noexcept { return 192; }
+    // Forwards prepare/build timings that originate outside the source (e.g. queue wait).
+    virtual void reportTiming(std::string_view, NativeThumbnailTimingStage, double) {}
     virtual bool available() const noexcept = 0;
 };
 
@@ -51,6 +71,23 @@ struct ThumbnailCacheBuildStatus {
     std::size_t failed{};
     bool active{};
     bool cancelled{};
+};
+
+struct NativeThumbnailBuildItemContext {
+    std::uint64_t generation{};
+    std::string_view path{};
+};
+
+// Returns the active build item executing on the current thread, if any.
+// Lets shared timing observers separate cache-build work from browse loads.
+[[nodiscard]] std::optional<NativeThumbnailBuildItemContext>
+currentNativeThumbnailBuildItem() noexcept;
+
+struct NativeThumbnailBuildHooks {
+    std::function<void(std::uint64_t generation)> onBuildStarted;
+    std::function<void(std::uint64_t generation, std::string_view path)> onItemFinished;
+    std::function<void(std::uint64_t generation, const ThumbnailCacheBuildStatus&)> onBuildFinished;
+    std::function<void(std::uint64_t generation)> onBuildReset;
 };
 
 enum class ThumbnailCacheClearState {
@@ -65,7 +102,9 @@ public:
     NativeThumbnailRuntime(
         std::unique_ptr<NativeThumbnailTextureSource> source,
         NativeThumbnailScheduler scheduler,
-        NativeThumbnailNow now, bool background = false);
+        NativeThumbnailNow now,
+        bool background = false,
+        NativeThumbnailBuildHooks buildHooks = {});
     ~NativeThumbnailRuntime();
 
     void synchronize(
@@ -99,9 +138,11 @@ public:
 private:
     void dispatch(NativeThumbnailTask task);
     [[nodiscard]] bool clearDiskCacheNow();
+    void finishDiskCacheBuildItem(std::uint64_t generation, bool success);
     std::unique_ptr<NativeThumbnailTextureSource> m_source;
     NativeThumbnailScheduler m_scheduler;
     NativeThumbnailNow m_now;
+    NativeThumbnailBuildHooks m_buildHooks;
     NativeThumbnailController m_controller;
     std::optional<textures::TextureCacheTimePoint> m_lastPrune;
     mutable std::mutex m_buildMutex;

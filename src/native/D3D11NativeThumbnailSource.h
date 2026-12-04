@@ -19,17 +19,6 @@ enum class NativeThumbnailFailureStage {
     exception,
 };
 
-enum class NativeThumbnailTimingStage {
-    diskLookup,
-    resolve,
-    prepare,
-    upload,
-    store,
-};
-
-using NativeThumbnailTimingObserver =
-    std::function<void(std::string_view, NativeThumbnailTimingStage, double)>;
-
 using NativeThumbnailFailureObserver =
     std::function<void(std::string_view, NativeThumbnailFailureStage)>;
 
@@ -62,6 +51,8 @@ public:
     [[nodiscard]] std::uintmax_t diskCacheBytes() const override;
     void setThumbnailMaxSize(std::size_t maxThumbnailSize) override;
     [[nodiscard]] std::size_t thumbnailMaxSize() const noexcept override;
+    void reportTiming(std::string_view texturePath, NativeThumbnailTimingStage stage,
+        double elapsedMs) override;
     [[nodiscard]] bool available() const noexcept override;
 
 private:

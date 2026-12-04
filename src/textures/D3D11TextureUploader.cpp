@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstring>
 #include <limits>
 #include <vector>
@@ -237,24 +238,41 @@ bool makeGenericThumbnail(const DirectX::ScratchImage& source,
 
 std::optional<std::vector<std::uint8_t>> makeCachedThumbnailDds(
     std::span<const std::uint8_t> ddsBytes,
-    std::size_t maxThumbnailSize) {
+    std::size_t maxThumbnailSize,
+    const CachedThumbnailTimingObserver& timingObserver) {
+    const auto report = [&](CachedThumbnailTimingStage stage,
+                            std::chrono::steady_clock::time_point start) {
+        if (!timingObserver) return;
+        const auto elapsed = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - start).count();
+        timingObserver(stage, elapsed);
+    };
+
+    const auto decodeStart = std::chrono::steady_clock::now();
     auto decoded = decodeDds(ddsBytes);
+    report(CachedThumbnailTimingStage::decode, decodeStart);
     if (!decoded) return std::nullopt;
     const auto* first = decoded->GetImage(0, 0, 0);
     if (!first) return std::nullopt;
     DirectX::ScratchImage thumbnail;
     D3D11Texture::UvBounds bounds;
-    if (!makeBc3Thumbnail(*first, thumbnail, bounds, maxThumbnailSize) &&
-        !makeGenericThumbnail(*decoded, thumbnail, bounds, maxThumbnailSize)) {
+    const auto resizeStart = std::chrono::steady_clock::now();
+    const bool resized = makeBc3Thumbnail(*first, thumbnail, bounds, maxThumbnailSize) ||
+        makeGenericThumbnail(*decoded, thumbnail, bounds, maxThumbnailSize);
+    report(CachedThumbnailTimingStage::resize, resizeStart);
+    if (!resized) {
         if (first->width <= maxThumbnailSize && first->height <= maxThumbnailSize &&
             ddsBytes.size() <= 2 * 1024 * 1024)
             return std::vector<std::uint8_t>(ddsBytes.begin(), ddsBytes.end());
         return std::nullopt;
     }
     DirectX::Blob blob;
-    if (FAILED(DirectX::SaveToDDSMemory(thumbnail.GetImages(),
-            thumbnail.GetImageCount(), thumbnail.GetMetadata(),
-            DirectX::DDS_FLAGS_NONE, blob))) return std::nullopt;
+    const auto encodeStart = std::chrono::steady_clock::now();
+    const HRESULT saveResult = DirectX::SaveToDDSMemory(thumbnail.GetImages(),
+        thumbnail.GetImageCount(), thumbnail.GetMetadata(),
+        DirectX::DDS_FLAGS_NONE, blob);
+    report(CachedThumbnailTimingStage::encode, encodeStart);
+    if (FAILED(saveResult)) return std::nullopt;
     const auto* begin = static_cast<const std::uint8_t*>(blob.GetBufferPointer());
     std::vector<std::uint8_t> result(begin, begin + blob.GetBufferSize());
     if (result.size() < 40) return std::nullopt;
