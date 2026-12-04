@@ -1,16 +1,18 @@
 # Plan: CommonLibSSE-NG 17, and the camera mods around it
 
-This is a plan only. It does not change the game. Implementation waits until the owner says to start, on the local Windows machine. This cloud session cannot build the plugin: CommonLibSSE-NG supports Windows x64 only.
+**Status (2026-12-04):** Plan only (not started yet; `ports/commonlibsse-ng/vcpkg.json` still pins `11.0.0`). Implementation waits until the owner says to start on the local Windows machine.
 
 Read this from the top. One future change is real: move the vendored vcpkg port from CommonLibSSE-NG **11.0.0** to **17.0.0**. The other libraries were checked the same day. They do not get code in that change.
 
-This plan is not the SlaveTatsNG interface plan. That one stays on draft PR https://github.com/momoyuki/slavetats-ui/pull/28. Do not mix the two branches.
+This plan is separate from the SlaveTatsNG interface v2 work (already merged into `main` via PR #30). Do not mix unrelated work into the port-upgrade branch.
 
 ## Handoff for the local development machine
 
-No self-hosted worker was connected, so this branch is the handoff. Continue from draft PR https://github.com/momoyuki/slavetats-ui/pull/29 on branch `cursor/commonlibsse-ng-v17-plan-6892`.
+Original plan PR https://github.com/momoyuki/slavetats-ui/pull/29 (`cursor/commonlibsse-ng-v17-plan-6892`) merged this plan document into `main` on 2026-12-03.
 
-Do not implement yet. The next session should read this file and wait for the owner to say start. When they do, implement on this branch. Do not open a second plan.
+Do not implement yet, and do not reuse the merged PR #29 branch. When the owner says start:
+- **Wait for open PR #34** (`feat(camera): FOV-aware Player framing and free-cam reassert`, which touches `src/native/SkyrimBrowserCameraPort.cpp`) to merge to `main` first, or rebase on top of it, so camera accessor changes for v17 do not conflict with PR #34.
+- Create a **new branch from `main`** (for example `feat/commonlibsse-ng-v17`) and do not open a second plan.
 
 ### What to do when the owner says start
 

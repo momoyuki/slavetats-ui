@@ -1,10 +1,13 @@
 # SKSE Menu Framework Migration Plan
 
-> **Status (2026-09-12):** Native slot-first browsing, thumbnails, apply,
-> replace, remove, appearance editing, and synchronization are implemented.
-> The PrismaUI frontend was retired by
+> **Status (2026-12-04 — Historical Record):** Complete. Native slot-first
+> browsing, thumbnails, apply, replace, remove, advanced appearance editing
+> (vNext.1), lock/domain (vNext.2), actor targeting (vNext.3), QoL presets/loadouts
+> (vNext.4), visual gallery & camera (vNext.5), FLICK integration, localization,
+> SlaveTatsNG v1/v2 support, and configurable tattoos-per-row are all implemented
+> on `main`. The PrismaUI frontend (`Bridge.cpp`) was retired by
 > `docs/superpowers/specs/2026-09-12-prismaui-retirement-design.md`. The phase
-> descriptions below are retained as migration history.
+> descriptions below are archived here purely as migration history.
 
 ## Goal
 

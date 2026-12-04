@@ -2,7 +2,7 @@
 
 ## Context
 
-The effective-source scanner and typed JSON parser now discover 46 MO2-resolved SlaveTats JSON sources and parse 792 definitions with zero issues in the user's current game. The parsed definitions are currently used only for startup diagnostics. Phase 2 of `SKSE_MENU_MIGRATION.md` requires an in-memory, source-aware query model before native UI work begins.
+The effective-source scanner and typed JSON parser now discover 46 MO2-resolved SlaveTats JSON sources and parse 792 definitions with zero issues in the user's current game. The parsed definitions are currently used only for startup diagnostics. Phase 2 of `docs/superpowers/plans/archive/SKSE_MENU_MIGRATION.md` requires an in-memory, source-aware query model before native UI work begins.
 
 ## Goal
 
