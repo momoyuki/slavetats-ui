@@ -16,17 +16,20 @@ publication is a separate process documented in [RELEASING.md](RELEASING.md).
 
 ```text
 <MO2 mods dir>\SlaveTatsUI\
-└── SKSE\Plugins\SlaveTatsUI.dll
+└── SKSE\Plugins\
+    ├── SlaveTatsUI.dll
+    └── SlaveTatsUI\translations\*.tsv
 ```
 
 ## Deploy
 
 ```powershell
-$mod = "D:\Modding\SKYRIM-MOD\mods\SlaveTatsUI"
+$mod = "<MO2 mods dir>\SlaveTatsUI"
 $config = "debug"
 
-New-Item "$mod\SKSE\Plugins" -ItemType Directory -Force | Out-Null
+New-Item "$mod\SKSE\Plugins\SlaveTatsUI\translations" -ItemType Directory -Force | Out-Null
 Copy-Item "build\$config\SlaveTatsUI.dll" "$mod\SKSE\Plugins\SlaveTatsUI.dll" -Force
+Copy-Item "resources\translations\*.tsv" "$mod\SKSE\Plugins\SlaveTatsUI\translations\" -Force
 ```
 
 Never copy directly into Skyrim's physical `Data` directory. Deploy only to the

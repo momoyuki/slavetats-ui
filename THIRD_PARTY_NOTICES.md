@@ -26,8 +26,15 @@ metadata.
 - `include/FLICK/imgui/` contains Dear ImGui 1.92.8 public type headers under
   MIT License; see the included `LICENSE.txt`. No separate ImGui
   implementation is linked.
-- `include/SlaveTatsNG_Interface.h` provides interoperability declarations for
+- `include/SlaveTatsNG_Interface.h` (interface v1, tag `v0.9.3`) and
+  `include/SlaveTatsNG_InterfaceV2.h` (vendored interface v2 `Addresses` struct
+  from tag `v0.9.4`, commit `9895d66` / master CMake `0.9.5`) provide
+  interoperability declarations for
   [SlaveTatsNG](https://github.com/nopse0/SlaveTatsNG).
+- `include/SmoothCamAPI.h` is vendored from
+  [SmoothCam](https://github.com/mwilsnd/SkyrimSE-SmoothCam) to request
+  optional camera-control leases (interface V1–V3) over SKSE messaging when
+  SmoothCam is installed.
 - Files under `include/JContainers/` provide interoperability declarations for
   [JContainers](https://github.com/ryobg/JContainers).
 

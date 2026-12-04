@@ -45,8 +45,9 @@ src/repository/                  Tattoo discovery, parsing, and querying
 src/textures/                    DDS resolution, decoding, upload, and cache
 src/native/                      Workflow, thumbnails, and Menu Framework adapter
 tests/                           Unit and integration-style executable tests
+docs/plans/                      Standalone implementation and handoff plans
 docs/superpowers/specs/          Approved design records
-docs/superpowers/plans/          Implementation plans
+docs/superpowers/plans/          Active and archived implementation plans
 ```
 
 ## Building
@@ -117,9 +118,14 @@ catalog or slot view requests only visible thumbnails. Texture resolution checks
 loose files before the BSA resource reader, then DirectXTex decodes DDS bytes and
 the D3D11 uploader creates shader-resource views. The GPU cache holds up to 64
 entries within a 16 MiB uploaded-image budget and a two-minute idle lifetime.
-The launcher can prebuild 192-pixel DDS files into a separate 256 MiB disk cache;
-Clear Cache runs through a scheduled task outside the render callback. Failures
-produce placeholders and a stage-specific log entry.
+The launcher can prebuild reduced DDS thumbnails for the active pixel tier
+(`64–512` pixels in `64`-pixel steps, keyed with `thumbnail-v9:` and tagged
+`STUITH9`) into a bounded disk cache that defaults to Automatic (up to
+`1024 MiB`) with manual overrides up to `4096 MiB`. Build, Cancel, Clear (gated
+behind a confirmation modal in the launcher), and disk-limit maintenance run on
+the owned background `NativeThumbnailWorker` thread outside the render callback.
+`CacheBuildPerfLog` records sampled stage timings and a build summary during
+cache builds. Failures produce placeholders and a stage-specific log entry.
 
 ## Contribution Gates
 
