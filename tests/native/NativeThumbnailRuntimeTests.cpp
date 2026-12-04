@@ -790,6 +790,257 @@ void cacheBuildPerfLogSamplesFirstAndEvery25thItem() {
         "summary should average across all 26 timed items");
 }
 
+void cacheBuildPerfLogNextBuildStartDoesNotClobberFinishingGeneration() {
+    std::vector<CacheBuildPerfLog::ItemSample> samples;
+    std::vector<CacheBuildPerfLog::BuildSummary> summaries;
+    CacheBuildPerfLog perfLog(
+        [&](const CacheBuildPerfLog::ItemSample& sample) { samples.push_back(sample); },
+        [&](const CacheBuildPerfLog::BuildSummary& summary) { summaries.push_back(summary); });
+    auto rawHooks = perfLog.makeBuildHooks();
+    std::function<void()> deferredFinishGen1;
+    NativeThumbnailBuildHooks interceptedHooks{
+        .onBuildStarted = rawHooks.onBuildStarted,
+        .onItemFinished = rawHooks.onItemFinished,
+        .onBuildFinished = [&](std::uint64_t generation,
+                               const ThumbnailCacheBuildStatus& status) {
+            if (generation == 1) {
+                deferredFinishGen1 = [&, generation, status] {
+                    rawHooks.onBuildFinished(generation, status);
+                };
+                return;
+            }
+            rawHooks.onBuildFinished(generation, status);
+        },
+        .onBuildReset = rawHooks.onBuildReset,
+    };
+
+    auto ownedSource = std::make_unique<FakeTextureSource>();
+    auto* source = ownedSource.get();
+    std::vector<NativeThumbnailTask> scheduled;
+    NativeThumbnailRuntime runtime(
+        std::move(ownedSource),
+        [&](NativeThumbnailTask task) { scheduled.push_back(std::move(task)); },
+        [] { return TextureCacheTimePoint{}; },
+        false,
+        std::move(interceptedHooks));
+    source->onReportTiming = [&](std::string_view path, NativeThumbnailTimingStage stage,
+                                 double elapsedMs) {
+        expect(perfLog.noteStage(path, stage, elapsedMs),
+            "build stage should be consumed by CacheBuildPerfLog");
+    };
+    source->onPrepareDiskCache = [&](std::string_view path) {
+        if (path == "gen1.dds") {
+            source->reportTiming(path, NativeThumbnailTimingStage::diskLookup, 2.0);
+            source->reportTiming(path, NativeThumbnailTimingStage::resolve, 4.0);
+        } else {
+            source->reportTiming(path, NativeThumbnailTimingStage::diskLookup, 7.0);
+            source->reportTiming(path, NativeThumbnailTimingStage::resolve, 9.0);
+        }
+        return true;
+    };
+
+    runtime.startDiskCacheBuild({"gen1.dds"});
+    runtime.pumpDiskCacheBuild();
+    scheduled.back()();
+    expect(static_cast<bool>(deferredFinishGen1),
+        "gen 1 finish callback should be captured to simulate thread preemption");
+
+    // Generation 2 starts before generation 1 finishes delivering onBuildFinished(1).
+    runtime.startDiskCacheBuild({"gen2.dds"});
+    deferredFinishGen1();
+
+    expect(summaries.size() == 1 && summaries.front().itemsTimed == 1 &&
+            summaries.front().avgDiskLookup == 2.0 &&
+            summaries.front().avgResolve == 4.0,
+        "onBuildStarted(2) racing ahead of onBuildFinished(1) must not zero gen 1 summary");
+
+    runtime.pumpDiskCacheBuild();
+    scheduled.back()();
+    expect(summaries.size() == 2 && summaries.back().itemsTimed == 1 &&
+            summaries.back().avgDiskLookup == 7.0 &&
+            summaries.back().avgResolve == 9.0,
+        "delayed onBuildFinished(1) must not clobber gen 2 build state");
+}
+
+void cacheBuildPerfLogDelayedResetDoesNotClobberNewerGeneration() {
+    std::vector<CacheBuildPerfLog::BuildSummary> summaries;
+    CacheBuildPerfLog perfLog(
+        {},
+        [&](const CacheBuildPerfLog::BuildSummary& summary) { summaries.push_back(summary); });
+    auto rawHooks = perfLog.makeBuildHooks();
+    std::function<void()> deferredResetGen1;
+    NativeThumbnailBuildHooks interceptedHooks{
+        .onBuildStarted = rawHooks.onBuildStarted,
+        .onItemFinished = rawHooks.onItemFinished,
+        .onBuildFinished = rawHooks.onBuildFinished,
+        .onBuildReset = [&](std::uint64_t generation) {
+            if (generation == 1) {
+                deferredResetGen1 = [&, generation] {
+                    rawHooks.onBuildReset(generation);
+                };
+                return;
+            }
+            rawHooks.onBuildReset(generation);
+        },
+    };
+
+    auto ownedSource = std::make_unique<FakeTextureSource>();
+    auto* source = ownedSource.get();
+    std::vector<NativeThumbnailTask> scheduled;
+    NativeThumbnailRuntime runtime(
+        std::move(ownedSource),
+        [&](NativeThumbnailTask task) { scheduled.push_back(std::move(task)); },
+        [] { return TextureCacheTimePoint{}; },
+        false,
+        std::move(interceptedHooks));
+    source->onReportTiming = [&](std::string_view path, NativeThumbnailTimingStage stage,
+                                 double elapsedMs) {
+        (void)perfLog.noteStage(path, stage, elapsedMs);
+    };
+    source->onPrepareDiskCache = [&](std::string_view path) {
+        if (path == "gen1.dds") {
+            source->reportTiming(path, NativeThumbnailTimingStage::diskLookup, 4.0);
+            runtime.reset();  // bumps runtime generation to 2 and defers onBuildReset(1)
+            return true;
+        }
+        source->reportTiming(path, NativeThumbnailTimingStage::diskLookup, 6.0);
+        if (deferredResetGen1) {
+            deferredResetGen1();  // late onBuildReset(1) arrives while gen 3 is active
+            deferredResetGen1 = {};
+        }
+        source->reportTiming(path, NativeThumbnailTimingStage::resolve, 8.0);
+        return true;
+    };
+
+    runtime.startDiskCacheBuild({"gen1.dds"});
+    runtime.pumpDiskCacheBuild();
+    scheduled.back()();
+    expect(static_cast<bool>(deferredResetGen1),
+        "gen 1 reset callback should be captured to simulate delayed delivery");
+
+    runtime.startDiskCacheBuild({"gen3.dds"});  // generation 3
+    runtime.pumpDiskCacheBuild();
+    scheduled.back()();
+    expect(summaries.size() == 1 && summaries.front().itemsTimed == 1 &&
+            summaries.front().avgDiskLookup == 6.0 &&
+            summaries.front().avgResolve == 8.0,
+        "late onBuildReset(1) after onBuildStarted(3) must not wipe gen 3");
+}
+
+void cacheBuildPerfLogNoteStageEnforcesMonotonicRetiredGuard() {
+    std::vector<CacheBuildPerfLog::BuildSummary> summaries;
+    CacheBuildPerfLog perfLog(
+        {},
+        [&](const CacheBuildPerfLog::BuildSummary& summary) { summaries.push_back(summary); });
+    auto ownedSource = std::make_unique<FakeTextureSource>();
+    auto* source = ownedSource.get();
+    std::vector<NativeThumbnailTask> scheduled;
+    NativeThumbnailRuntime runtime(
+        std::move(ownedSource),
+        [&](NativeThumbnailTask task) { scheduled.push_back(std::move(task)); },
+        [] { return TextureCacheTimePoint{}; },
+        false);
+
+    // Pre-register a newer generation (3) without registering generation 1.
+    perfLog.onBuildStarted(3);
+
+    bool absorbedOld = false;
+    bool absorbedRetired = false;
+    source->onPrepareDiskCache = [&](std::string_view path) {
+        // Active thread-local build item has generation 1 (< highest generation 3).
+        absorbedOld =
+            perfLog.noteStage(path, NativeThumbnailTimingStage::queueWait, 10.0) &&
+            perfLog.noteStage(path, NativeThumbnailTimingStage::diskLookup, 25.0);
+        // Retire generation 3, then ensure generation 1 stays ignored and absorbed.
+        perfLog.onBuildFinished(3, ThumbnailCacheBuildStatus{.completed = 0, .total = 0});
+        absorbedRetired =
+            perfLog.noteStage(path, NativeThumbnailTimingStage::queueWait, 50.0) &&
+            perfLog.noteStage(path, NativeThumbnailTimingStage::resolve, 60.0);
+        return true;
+    };
+
+    runtime.startDiskCacheBuild({"stale.dds"});  // generation 1
+    runtime.pumpDiskCacheBuild();
+    scheduled.back()();
+
+    expect(absorbedOld && absorbedRetired,
+        "stale and retired build stages must stay absorbed rather than leaking to browse logs");
+    expect(summaries.size() == 1 && summaries.front().itemsTimed == 0 &&
+            summaries.front().avgDiskLookup == 0.0,
+        "older unstarted generation must not rewind or pollute newer generation 3");
+
+    // Attempting to finish retired generation 1 must be ignored.
+    perfLog.onBuildFinished(1, ThumbnailCacheBuildStatus{.completed = 1, .total = 1});
+    expect(summaries.size() == 1,
+        "onBuildFinished for generation <= retired generation must be ignored");
+}
+
+void sanitizeForLogNeutralizesControlCharsSingleQuotesAndCapsLength() {
+    using stui::native::kMaxSanitizedLogLength;
+    using stui::native::sanitizeForLog;
+
+    expect(sanitizeForLog("Pack\\Folder\\mark 1.dds") == "Pack\\Folder\\mark 1.dds",
+        "printable relative texture path should pass through unchanged");
+
+    const std::string_view crafted("a\rb\nc\0d\x1b" "e\x7f'f\tg", 14);
+    const std::string sanitized = sanitizeForLog(crafted);
+    expect(sanitized.size() == crafted.size(),
+        "sanitizing short control-char payload should preserve length");
+    for (const char ch : sanitized) {
+        const auto byte = static_cast<unsigned char>(ch);
+        expect(byte >= 0x20 && byte != 0x7F && ch != '\'',
+            "sanitized log value must contain no ASCII control chars, NUL, DEL, or single quotes");
+    }
+    expect(sanitized == "a?b?c?d?e??f?g",
+        "control chars and single quotes should be neutralized deterministically");
+
+    const std::string exactLimit(kMaxSanitizedLogLength, 'x');
+    expect(sanitizeForLog(exactLimit) == exactLimit,
+        "input at exact max length must not be truncated");
+
+    const std::string overLimit(kMaxSanitizedLogLength + 40, 'y');
+    const std::string capped = sanitizeForLog(overLimit);
+    expect(capped.size() == kMaxSanitizedLogLength && capped.ends_with("..."),
+        "over-long log path must be capped to kMaxSanitizedLogLength with ellipsis");
+}
+
+void buildHookExceptionsAreContainedByRuntime() {
+    auto ownedSource = std::make_unique<FakeTextureSource>();
+    auto* source = ownedSource.get();
+    std::vector<NativeThumbnailTask> scheduled;
+    NativeThumbnailRuntime runtime(
+        std::move(ownedSource),
+        [&](NativeThumbnailTask task) { scheduled.push_back(std::move(task)); },
+        [] { return TextureCacheTimePoint{}; },
+        false,
+        NativeThumbnailBuildHooks{
+            .onBuildStarted = [](std::uint64_t) { throw std::runtime_error("start hook"); },
+            .onItemFinished = [](std::uint64_t, std::string_view) {
+                throw std::runtime_error("item hook");
+            },
+            .onBuildFinished = [](std::uint64_t, const ThumbnailCacheBuildStatus&) {
+                throw std::runtime_error("finish hook");
+            },
+            .onBuildReset = [](std::uint64_t) { throw std::runtime_error("reset hook"); },
+        });
+
+    runtime.startDiskCacheBuild({"a.dds"});
+    runtime.pumpDiskCacheBuild();
+    scheduled.back()();
+    expect(!runtime.diskCacheBuildStatus().active && runtime.diskCacheBuildStatus().completed == 1,
+        "throwing start/item/finish hooks must not abort build completion");
+
+    runtime.startDiskCacheBuild({"b.dds"});
+    runtime.cancelDiskCacheBuild();
+    expect(runtime.diskCacheBuildStatus().cancelled,
+        "throwing finish hook on cancel must not escape");
+
+    runtime.startDiskCacheBuild({"c.dds"});
+    runtime.reset();
+    expect(source->clearCount == 1 && !runtime.diskCacheBuildStatus().active,
+        "throwing reset hook must not skip clearing source and controller");
+}
+
 template <class Test>
 int run(std::string_view name, Test&& test) {
     try {
@@ -837,5 +1088,15 @@ int main() {
         cacheBuildPerfLogResetRetiresActiveGeneration);
     failures += run("cache build perf log samples first and every 25th item",
         cacheBuildPerfLogSamplesFirstAndEvery25thItem);
+    failures += run("cache build perf log next build start does not clobber finishing generation",
+        cacheBuildPerfLogNextBuildStartDoesNotClobberFinishingGeneration);
+    failures += run("cache build perf log delayed reset does not clobber newer generation",
+        cacheBuildPerfLogDelayedResetDoesNotClobberNewerGeneration);
+    failures += run("cache build perf log noteStage enforces monotonic retired guard",
+        cacheBuildPerfLogNoteStageEnforcesMonotonicRetiredGuard);
+    failures += run("sanitizeForLog neutralizes control chars single quotes and caps length",
+        sanitizeForLogNeutralizesControlCharsSingleQuotesAndCapsLength);
+    failures += run("build hook exceptions are contained by runtime",
+        buildHookExceptionsAreContainedByRuntime);
     return failures == 0 ? 0 : 1;
 }

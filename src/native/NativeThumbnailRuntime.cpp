@@ -175,7 +175,7 @@ void NativeThumbnailRuntime::reset() {
         m_lastPrune.reset();
     }
     if (resetGeneration != 0 && m_buildHooks.onBuildReset) {
-        m_buildHooks.onBuildReset(resetGeneration);
+        try { m_buildHooks.onBuildReset(resetGeneration); } catch (...) {}
     }
     m_controller.clear();
     m_source->clear();
@@ -291,7 +291,7 @@ void NativeThumbnailRuntime::startDiskCacheBuild(std::vector<std::string> textur
         if (m_buildStatus.active) startedGeneration = m_buildGeneration;
     }
     if (startedGeneration != 0 && m_buildHooks.onBuildStarted) {
-        m_buildHooks.onBuildStarted(startedGeneration);
+        try { m_buildHooks.onBuildStarted(startedGeneration); } catch (...) {}
     }
 }
 
@@ -310,7 +310,7 @@ void NativeThumbnailRuntime::cancelDiskCacheBuild() {
         finished = m_buildStatus;
     }
     if (cancelledGeneration != 0 && m_buildHooks.onBuildFinished) {
-        m_buildHooks.onBuildFinished(cancelledGeneration, finished);
+        try { m_buildHooks.onBuildFinished(cancelledGeneration, finished); } catch (...) {}
     }
 }
 
@@ -331,7 +331,7 @@ void NativeThumbnailRuntime::finishDiskCacheBuildItem(
         }
     }
     if (notify && m_buildHooks.onBuildFinished) {
-        m_buildHooks.onBuildFinished(generation, finished);
+        try { m_buildHooks.onBuildFinished(generation, finished); } catch (...) {}
     }
 }
 

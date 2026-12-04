@@ -125,6 +125,10 @@ std::expected<std::string, TextureResolveError> TextureResolver::normalize(
     };
 
     for (const char character : texturePath) {
+        const auto byte = static_cast<unsigned char>(character);
+        if (byte < 0x20 || byte == 0x7F) {
+            return std::unexpected(TextureResolveError::invalidPath);
+        }
         if (character == '/' || character == '\\') {
             if (!appendSegment()) {
                 return std::unexpected(TextureResolveError::invalidPath);

@@ -218,7 +218,7 @@ native::CacheBuildPerfLog g_cacheBuildPerfLog(
         logger::info(
             "SlaveTatsUI cache-build sample path='{}' ms queue={:.1f} diskLookup={:.1f} "
             "resolve={:.1f} decode={:.1f} resize={:.1f} encode={:.1f} store={:.1f}",
-            sample.path,
+            native::sanitizeForLog(sample.path),
             sample.hasQueueWait ? sample.queueWait : -1.0,
             sample.hasDiskLookup ? sample.diskLookup : -1.0,
             sample.hasResolve ? sample.resolve : -1.0,
@@ -243,6 +243,9 @@ native::CacheBuildPerfLog g_cacheBuildPerfLog(
             summary.avgResize,
             summary.avgEncode,
             summary.avgStore);
+        if (auto log = spdlog::default_logger()) {
+            log->flush();
+        }
     });
 }
 
@@ -486,7 +489,7 @@ static void onSKSEMessage(SKSE::MessagingInterface::Message* msg) {
                         }
                         logger::warn(
                             "SlaveTatsUI: native thumbnail failed: path='{}', stage={}",
-                            texturePath,
+                            native::sanitizeForLog(texturePath),
                             stageName);
                     },
                     g_thumbnailDiskCacheDirectory,
@@ -533,7 +536,7 @@ static void onSKSEMessage(SKSE::MessagingInterface::Message* msg) {
                         }
                         logger::info(
                             "SlaveTatsUI: thumbnail timing path='{}' stage={} ms={:.1f}",
-                            texturePath,
+                            native::sanitizeForLog(texturePath),
                             stageName,
                             elapsedMs);
                     });
