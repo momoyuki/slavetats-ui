@@ -12,10 +12,13 @@ namespace stui::native {
 NativeThumbnailRuntime::NativeThumbnailRuntime(
     std::unique_ptr<NativeThumbnailTextureSource> source,
     NativeThumbnailScheduler scheduler,
-    NativeThumbnailNow now, bool background)
+    NativeThumbnailNow now,
+    bool background,
+    NativeThumbnailDiskCacheBuildFinishedObserver buildFinishedObserver)
     : m_source(std::move(source)),
       m_scheduler(std::move(scheduler)),
       m_now(std::move(now)),
+      m_buildFinishedObserver(std::move(buildFinishedObserver)),
       m_worker(background ? std::make_unique<NativeThumbnailWorker>() : nullptr) {}
 
 NativeThumbnailRuntime::~NativeThumbnailRuntime() {
@@ -245,49 +248,77 @@ void NativeThumbnailRuntime::startDiskCacheBuild(std::vector<std::string> textur
 }
 
 void NativeThumbnailRuntime::cancelDiskCacheBuild() {
-    std::scoped_lock lock(m_buildMutex);
-    if (!m_buildStatus.active) return;
-    ++m_buildGeneration;
-    m_buildPaths.clear();
-    m_buildInFlight = false;
-    m_buildStatus.active = false;
-    m_buildStatus.cancelled = true;
+    ThumbnailCacheBuildStatus finished{};
+    bool notify = false;
+    {
+        std::scoped_lock lock(m_buildMutex);
+        if (!m_buildStatus.active) return;
+        ++m_buildGeneration;
+        m_buildPaths.clear();
+        m_buildInFlight = false;
+        m_buildStatus.active = false;
+        m_buildStatus.cancelled = true;
+        finished = m_buildStatus;
+        notify = true;
+    }
+    if (notify && m_buildFinishedObserver) m_buildFinishedObserver(finished);
 }
 
 void NativeThumbnailRuntime::pumpDiskCacheBuild() {
     std::string path;
     std::uint64_t generation{};
+    std::chrono::steady_clock::time_point claimedAt{};
     {
         std::scoped_lock lock(m_buildMutex);
         if (!m_buildStatus.active || m_buildInFlight) return;
         path = m_buildPaths[m_buildStatus.completed];
         generation = m_buildGeneration;
         m_buildInFlight = true;
+        claimedAt = std::chrono::steady_clock::now();
     }
-    auto task = [this, path = std::move(path), generation] {
+    auto task = [this, path = std::move(path), generation, claimedAt] {
         {
             std::scoped_lock lock(m_buildMutex);
             if (generation != m_buildGeneration) return;
         }
+        const auto queueWaitMs = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - claimedAt).count();
+        m_source->reportTiming(path, NativeThumbnailTimingStage::queueWait, queueWaitMs);
         bool success = false;
         try { success = m_source->prepareDiskCache(path); } catch (...) {}
-        std::scoped_lock lock(m_buildMutex);
-        if (generation != m_buildGeneration) return;
-        ++m_buildStatus.completed;
-        if (!success) ++m_buildStatus.failed;
-        m_buildInFlight = false;
-        if (m_buildStatus.completed == m_buildStatus.total)
-            m_buildStatus.active = false;
+        ThumbnailCacheBuildStatus finished{};
+        bool notify = false;
+        {
+            std::scoped_lock lock(m_buildMutex);
+            if (generation != m_buildGeneration) return;
+            ++m_buildStatus.completed;
+            if (!success) ++m_buildStatus.failed;
+            m_buildInFlight = false;
+            if (m_buildStatus.completed == m_buildStatus.total) {
+                m_buildStatus.active = false;
+                finished = m_buildStatus;
+                notify = true;
+            }
+        }
+        if (notify && m_buildFinishedObserver) m_buildFinishedObserver(finished);
     };
     try { dispatch(std::move(task)); }
     catch (...) {
-        std::scoped_lock lock(m_buildMutex);
-        if (generation != m_buildGeneration) return;
-        ++m_buildStatus.completed;
-        ++m_buildStatus.failed;
-        m_buildInFlight = false;
-        if (m_buildStatus.completed == m_buildStatus.total)
-            m_buildStatus.active = false;
+        ThumbnailCacheBuildStatus finished{};
+        bool notify = false;
+        {
+            std::scoped_lock lock(m_buildMutex);
+            if (generation != m_buildGeneration) return;
+            ++m_buildStatus.completed;
+            ++m_buildStatus.failed;
+            m_buildInFlight = false;
+            if (m_buildStatus.completed == m_buildStatus.total) {
+                m_buildStatus.active = false;
+                finished = m_buildStatus;
+                notify = true;
+            }
+        }
+        if (notify && m_buildFinishedObserver) m_buildFinishedObserver(finished);
     }
 }
 

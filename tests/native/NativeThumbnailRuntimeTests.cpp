@@ -134,6 +134,13 @@ public:
     }
     std::uintmax_t diskCacheBytes() const override { return 65536; }
 
+    void reportTiming(std::string_view path, NativeThumbnailTimingStage stage,
+        double elapsedMs) override {
+        timingPaths.emplace_back(path);
+        timingStages.push_back(stage);
+        timingMs.push_back(elapsedMs);
+    }
+
     bool available() const noexcept override {
         return isAvailable;
     }
@@ -160,6 +167,9 @@ public:
     std::size_t clearCount{};
     std::size_t diskClearCount{};
     std::vector<std::string> preparedPaths;
+    std::vector<std::string> timingPaths;
+    std::vector<NativeThumbnailTimingStage> timingStages;
+    std::vector<double> timingMs;
 };
 
 struct RuntimeFixture {
@@ -175,12 +185,17 @@ struct RuntimeFixture {
                 }
                 scheduled.push_back(std::move(task));
             },
-            [this] { return now; });
+            [this] { return now; },
+            false,
+            [this](const ThumbnailCacheBuildStatus& status) {
+                finishedStatuses.push_back(status);
+            });
     }
 
     TextureCacheTimePoint now{};
     FakeTextureSource* source{};
     std::vector<NativeThumbnailTask> scheduled;
+    std::vector<ThumbnailCacheBuildStatus> finishedStatuses;
     bool schedulerThrows{};
     std::unique_ptr<NativeThumbnailRuntime> runtime;
 };
@@ -374,6 +389,18 @@ void buildsDiskCacheOneEntryPerPump() {
         "build should process each unique path once");
     expect(fixture.runtime->diskCacheBytes() == 65536,
         "runtime should expose disk usage");
+    expect(fixture.source->timingStages.size() == 2 &&
+            fixture.source->timingStages.front() == NativeThumbnailTimingStage::queueWait &&
+            fixture.source->timingStages.back() == NativeThumbnailTimingStage::queueWait &&
+            fixture.source->timingMs.front() >= 0.0 &&
+            fixture.source->timingPaths ==
+                std::vector<std::string>{"a.dds", "b\\part.dds"},
+        "each prepare should report nonnegative queue wait before running");
+    expect(fixture.finishedStatuses.size() == 1 &&
+            fixture.finishedStatuses.front().completed == 2 &&
+            !fixture.finishedStatuses.front().active &&
+            !fixture.finishedStatuses.front().cancelled,
+        "build completion should notify the finished observer once");
 }
 
 void cancelDiskCacheBuildStopsQueueAndUnlocksControls() {
@@ -390,6 +417,10 @@ void cancelDiskCacheBuildStopsQueueAndUnlocksControls() {
     expect(!cancelled.active && cancelled.cancelled && cancelled.total == 3 &&
             cancelled.completed == 0,
         "cancel should stop the build without counting unfinished work");
+    expect(fixture.finishedStatuses.size() == 1 &&
+            fixture.finishedStatuses.front().cancelled &&
+            !fixture.finishedStatuses.front().active,
+        "cancel should notify the finished observer");
     fixture.scheduled.front()();
     expect(fixture.source->preparedPaths.empty(),
         "in-flight work from a cancelled generation must not mutate progress");

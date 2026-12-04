@@ -22,6 +22,23 @@ using NativeThumbnailScheduler = std::function<void(NativeThumbnailTask)>;
 using NativeThumbnailNow = std::function<textures::TextureCacheTimePoint()>;
 using NativeThumbnailCancellationCheck = std::function<bool()>;
 
+// Stage timings for browse load and disk-cache prepare. Prefer extending this
+// seam over a parallel metrics pipeline.
+enum class NativeThumbnailTimingStage {
+    queueWait,
+    diskLookup,
+    resolve,
+    decode,
+    resize,
+    encode,
+    prepare,
+    upload,
+    store,
+};
+
+using NativeThumbnailTimingObserver =
+    std::function<void(std::string_view, NativeThumbnailTimingStage, double)>;
+
 class NativeThumbnailTextureSource {
 public:
     virtual ~NativeThumbnailTextureSource() = default;
@@ -42,6 +59,8 @@ public:
     [[nodiscard]] virtual std::uintmax_t diskCacheBytes() const { return 0; }
     virtual void setThumbnailMaxSize(std::size_t) {}
     [[nodiscard]] virtual std::size_t thumbnailMaxSize() const noexcept { return 192; }
+    // Forwards prepare/build timings that originate outside the source (e.g. queue wait).
+    virtual void reportTiming(std::string_view, NativeThumbnailTimingStage, double) {}
     virtual bool available() const noexcept = 0;
 };
 
@@ -52,6 +71,9 @@ struct ThumbnailCacheBuildStatus {
     bool active{};
     bool cancelled{};
 };
+
+using NativeThumbnailDiskCacheBuildFinishedObserver =
+    std::function<void(const ThumbnailCacheBuildStatus&)>;
 
 enum class ThumbnailCacheClearState {
     idle,
@@ -65,7 +87,9 @@ public:
     NativeThumbnailRuntime(
         std::unique_ptr<NativeThumbnailTextureSource> source,
         NativeThumbnailScheduler scheduler,
-        NativeThumbnailNow now, bool background = false);
+        NativeThumbnailNow now,
+        bool background = false,
+        NativeThumbnailDiskCacheBuildFinishedObserver buildFinishedObserver = {});
     ~NativeThumbnailRuntime();
 
     void synchronize(
@@ -102,6 +126,7 @@ private:
     std::unique_ptr<NativeThumbnailTextureSource> m_source;
     NativeThumbnailScheduler m_scheduler;
     NativeThumbnailNow m_now;
+    NativeThumbnailDiskCacheBuildFinishedObserver m_buildFinishedObserver;
     NativeThumbnailController m_controller;
     std::optional<textures::TextureCacheTimePoint> m_lastPrune;
     mutable std::mutex m_buildMutex;
