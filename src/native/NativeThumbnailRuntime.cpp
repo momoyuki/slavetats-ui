@@ -237,7 +237,21 @@ void NativeThumbnailRuntime::startDiskCacheBuild(std::vector<std::string> textur
     }
     ++m_buildGeneration;
     m_buildInFlight = false;
-    m_buildStatus = {.total = m_buildPaths.size(), .active = !m_buildPaths.empty()};
+    m_buildStatus = {
+        .total = m_buildPaths.size(),
+        .active = !m_buildPaths.empty(),
+        .cancelled = false,
+    };
+}
+
+void NativeThumbnailRuntime::cancelDiskCacheBuild() {
+    std::scoped_lock lock(m_buildMutex);
+    if (!m_buildStatus.active) return;
+    ++m_buildGeneration;
+    m_buildPaths.clear();
+    m_buildInFlight = false;
+    m_buildStatus.active = false;
+    m_buildStatus.cancelled = true;
 }
 
 void NativeThumbnailRuntime::pumpDiskCacheBuild() {

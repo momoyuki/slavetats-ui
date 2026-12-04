@@ -50,6 +50,7 @@ struct ThumbnailCacheBuildStatus {
     std::size_t total{};
     std::size_t failed{};
     bool active{};
+    bool cancelled{};
 };
 
 enum class ThumbnailCacheClearState {
@@ -84,6 +85,9 @@ public:
     [[nodiscard]] bool requestDiskCacheClear();
     [[nodiscard]] ThumbnailCacheClearState diskCacheClearState() const;
     void startDiskCacheBuild(std::vector<std::string> texturePaths);
+    // Stops a running build: invalidates in-flight work, clears the queue, and
+    // unlocks size / limit controls. Completed disk files already written stay.
+    void cancelDiskCacheBuild();
     void pumpDiskCacheBuild();
     [[nodiscard]] ThumbnailCacheBuildStatus diskCacheBuildStatus() const;
     [[nodiscard]] std::uintmax_t diskCacheBytes() const;

@@ -40,6 +40,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <memory>
 
@@ -455,7 +456,38 @@ static void onSKSEMessage(SKSE::MessagingInterface::Message* msg) {
                             texturePath,
                             stageName);
                     },
-                    g_thumbnailDiskCacheDirectory);
+                    g_thumbnailDiskCacheDirectory,
+                    [](std::string_view texturePath, native::NativeThumbnailTimingStage stage,
+                        double elapsedMs) {
+                        // Sample build/browse hotspots without flooding the SKSE log.
+                        static std::atomic_uint64_t sample{};
+                        const auto n = sample.fetch_add(1, std::memory_order_relaxed);
+                        const bool interesting = elapsedMs >= 40.0 || (n % 50) == 0;
+                        if (!interesting) return;
+                        std::string_view stageName = "unknown";
+                        switch (stage) {
+                        case native::NativeThumbnailTimingStage::diskLookup:
+                            stageName = "diskLookup";
+                            break;
+                        case native::NativeThumbnailTimingStage::resolve:
+                            stageName = "resolve";
+                            break;
+                        case native::NativeThumbnailTimingStage::prepare:
+                            stageName = "prepare";
+                            break;
+                        case native::NativeThumbnailTimingStage::upload:
+                            stageName = "upload";
+                            break;
+                        case native::NativeThumbnailTimingStage::store:
+                            stageName = "store";
+                            break;
+                        }
+                        logger::info(
+                            "SlaveTatsUI: thumbnail timing path='{}' stage={} ms={:.1f}",
+                            texturePath,
+                            stageName,
+                            elapsedMs);
+                    });
                 g_nativeThumbnailRuntime = std::make_unique<native::NativeThumbnailRuntime>(
                     std::move(source),
                     [taskInterface](native::NativeThumbnailTask task) {

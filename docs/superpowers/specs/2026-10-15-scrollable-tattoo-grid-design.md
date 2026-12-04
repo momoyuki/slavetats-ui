@@ -65,7 +65,11 @@ Supersedes the original fixed six-column / fixed 192-pixel claims below where th
   texture paths, processing one path per scheduled game task and showing
   completed/total/failure counts plus current disk usage. Building creates
   disk DDS files without uploading textures to GPU; Clear is unavailable
-  while a build is active.
+  while a build is active. Cancel Thumbnail Cache Build stops an in-progress
+  build, invalidates in-flight prepare work, and unlocks tattoos-per-row,
+  thumbnail size, and disk-limit controls so the player can change tier and
+  rebuild. Clear Thumbnail Cache asks for confirmation, then clears disk
+  files and in-memory thumbnails without deleting source tattoos.
   The build queue deduplicates texture paths across ASCII case and slash style
   before scheduling game-thread work.
   A prebuild validates existing DDS cache entries and regenerates corrupt ones
