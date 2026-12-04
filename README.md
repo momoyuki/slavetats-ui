@@ -26,7 +26,7 @@ Install and enable all of these before loading SlaveTats UI:
 |-----|-------|
 | [SKSE64](https://skse.silverlock.org/) | Must match the installed Skyrim SE/AE version |
 | [SKSE Menu Framework](https://www.nexusmods.com/skyrimspecialedition/mods/120352) | Version 3.x |
-| [SlaveTatsNG](https://github.com/nopse0/SlaveTatsNG/tree/master) | Interface v1 (tag `v0.9.3`) or v2 (tag `v0.9.4` / CMake `0.9.5`). Check `SlaveTatsUI.log` for the bound interface number. Leave `slaveTatsCompatibility=false`. |
+| [SlaveTatsNG](https://github.com/nopse0/SlaveTatsNG/tree/master) | Interface v1 (tag `v0.9.3`) or v2 (tag `v0.9.4` / CMake `0.9.5`). Check `SlaveTatsUI.log` for SlaveTatsNG API version mismatch errors. Leave `slaveTatsCompatibility=false`. |
 | [JContainers SE](https://www.nexusmods.com/skyrimspecialedition/mods/16495) | Provides SlaveTats data storage |
 | One or more SlaveTats texture packs | Loose files and BSA archives are supported |
 
@@ -44,7 +44,9 @@ plugin uses this path inside the package:
 
 ```text
 SlaveTatsUI\
-└── SKSE\Plugins\SlaveTatsUI.dll
+└── SKSE\Plugins\
+    ├── SlaveTatsUI.dll
+    └── SlaveTatsUI\translations\*.tsv
 ```
 
 Launch Skyrim through SKSE in MO2.
@@ -75,14 +77,24 @@ manage that Actor Target's current slots:
   without changing the Actor, and Save Tattoo commits the selected draft;
 - Refresh reloads current slot state and Sync reapplies visual updates.
 
-The scrolling gallery requests thumbnails near visible rows. The launcher can
-prebuild reduced DDS thumbnails for large textures into a bounded disk cache,
-show build progress and disk usage, and clear that cache. The GPU cache is also
-bounded; missing textures render a placeholder rather than blocking the menu.
-**Thumbnail disk cache limit** selects 128, 256, 512, or 1024 MiB of disk
-storage; **Reset to default** restores 256 MiB. The setting persists between
-game sessions. Reducing the limit evicts older cached files when needed;
-it does not change the GPU cache budget or the installed tattoo textures.
+The scrolling gallery requests thumbnails near visible rows. In the launcher,
+**Live Preview** toggles click-to-preview in the Browse gallery, **Tattoos per
+row** selects `3–8` columns (default `4`), and **Thumbnail size** selects
+**Automatic** (following game resolution and tattoos per row) or a manual size
+from `64` to `512` pixels in `64`-pixel steps. **Thumbnail disk cache limit**
+defaults to **Automatic** (up to `1024 MiB`) and also supports manual overrides
+from `128` to `4096 MiB` (`128 MiB` steps above `1024 MiB`). **Build Thumbnail
+Cache** prebuilds reduced DDS thumbnails into the bounded disk cache, displays
+progress and disk usage, and offers **Cancel Thumbnail Cache Build** to stop an
+in-progress build so settings can be changed; **Clear Thumbnail Cache** prompts
+for confirmation before removing cached files and clearing in-memory thumbnails
+(source tattoos are not deleted). While a cache build, cache clear, or disk
+limit update is running, thumbnail size, column count, disk cache limit, cache
+actions, and **Open Tattoo Browser** stay locked until the operation completes
+or is cancelled. The GPU cache is also bounded; missing textures render a
+placeholder rather than blocking the menu. Settings persist between game
+sessions. Reducing the disk limit evicts older cached files when needed; it does
+not change the GPU cache budget or the installed tattoo textures.
 
 ## Pack-Declared Material Texture Choices
 
@@ -199,9 +211,11 @@ and choose an appropriate font in the framework when needed.
 
 - Skyrim SE 1.5.97 and AE 1.6.x are supported when the DLL is built against a
   matching SKSE/CommonLibSSE-NG setup.
-- Actor Targets are the Player (FormID `0x14`) or one of up to ten nearby,
-  loaded Actors discovered when the browser opens. Nearby Actors are ordered by
-  distance and a failed scan never falls back silently to another Actor.
+- Actor Targets are the Player (FormID `0x14`) or a loaded Actor selected
+  through the unified **Choose NPC** picker, which discovers loaded NPCs
+  (including followers) within a 2048-unit radius of the Player (up to 64
+  candidates, sorted alphabetically by name). A failed scan never falls back
+  silently to another Actor.
 - Texture packs must follow
   `textures\actors\character\slavetats\<section>\*.dds`.
 
@@ -217,7 +231,9 @@ and choose an appropriate font in the framework when needed.
 
 - Confirm both dependencies match the current Skyrim runtime and load through
   SKSE.
-- Inspect `SlaveTatsUI.log` for interface-version or initialization errors.
+- Leave `slaveTatsCompatibility=false` in SlaveTatsNG's configuration.
+- Inspect `SlaveTatsUI.log` for `SlaveTatsNG API version mismatch` or
+  initialization errors.
 
 **A thumbnail is missing**
 
@@ -228,6 +244,12 @@ and choose an appropriate font in the framework when needed.
 **Apply, edit, remove, or sync has no visible effect**
 
 - Test on the selected loaded Actor Target in first- or third-person view.
+- Leave `slaveTatsCompatibility=false` in SlaveTatsNG's configuration.
+- On SlaveTatsNG interface v2 (`v0.9.4` / `0.9.5`), tattoo additions are queued
+  asynchronously; if `SlaveTatsUI.log` records a queued-add timeout warning
+  (`timed out waiting for queued SlaveTatsNG add` or `timed out waiting for
+  queued loadout add`) or an applied tattoo does not appear immediately, press
+  **Sync** once.
 - Use Refresh to reload slot state and Sync to request visual synchronization.
 
 ## Log Location

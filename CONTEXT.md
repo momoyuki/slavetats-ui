@@ -9,7 +9,7 @@ The combination of section and name that SlaveTats uses to resolve a tattoo defi
 _Avoid_: Source identity, file identity
 
 **Actor Target**:
-The explicit Actor identity whose SlaveTats slots the native workflow currently manages. The target is the Player or a deliberately selected loaded Actor from Nearby Actor, Choose NPC, or Followers, and is identified by form ID, never by display name or stale UI state.
+The explicit Actor identity whose SlaveTats slots the native workflow currently manages. The target is the Player or a deliberately selected loaded Actor from the unified Choose NPC picker (which includes nearby NPCs and followers within a 2048-unit radius), and is identified by form ID, never by display name or stale UI state.
 _Avoid_: Current actor, implicit actor
 
 **Target Generation**:
@@ -55,3 +55,7 @@ _Avoid_: Preview history, per-Actor history, global unscoped history
 **Appearance Preset**:
 A persistent, globally shared, ordered set of six editable appearance values: color, alpha, glow color, emission strength, glossiness, and specular strength. Loading an Appearance Preset updates only the current Edit Appearance session for preview; it does not identify a tattoo, change texture metadata or lock state, or save the tattoo until the user chooses `Save`.
 _Avoid_: Tattoo preset, Actor preset, appearance loadout
+
+**Tattoo Loadout**:
+A persistent, globally shared, named snapshot of SlaveTats-managed slot assignments (up to 20 saved loadouts in `SlaveTatsUI.json` via `TattooLoadoutStore`). Each entry captures a unique `(area, slot)` across Body, Face, Hands, and Feet with its tattoo identity (`domain`, `section`, `name`) and six appearance values (`color`, `alpha`, `glow`, `emissiveMult`, `glossiness`, `specularStrength`). Restoring a loadout checks for missing tattoos and locked or external slot conflicts before modifying SlaveTats-managed slots, and leaves external overlays untouched.
+_Avoid_: Appearance preset, per-Actor savegame state
