@@ -1,11 +1,12 @@
 {
   "name": "commonlibsse-ng",
-  "version-semver": "11.0.0",
+  "version-semver": "17.0.0",
   "description": "A fork of CommonLibSSE with advanced features for modern SKSE development.",
   "homepage": "https://github.com/alandtse/CommonLibSSE-NG",
   "license": "GPL-3.0-or-later",
   "supports": "windows & x64",
   "dependencies": [
+    "commonlib-shared",
     {
       "name": "vcpkg-cmake",
       "host": true
@@ -23,28 +24,16 @@
       "version>=": "2025-10-27"
     },
     {
-      "name": "fmt",
-      "version>=": "12.1.0"
-    },
-    {
-      "name": "nlohmann-json",
-      "version>=": "3.12.0"
-    },
-    {
       "name": "rapidcsv",
       "version>=": "8.90"
     },
     {
-      "name": "simpleini",
-      "version>=": "4.25"
-    },
-    {
       "name": "spdlog",
-      "version>=": "1.16.0"
-    },
-    {
-      "name": "toml11",
-      "version>=": "4.4.0"
+      "version>=": "1.16.0",
+      "default-features": false,
+      "features": [
+        "wchar"
+      ]
     },
     {
       "name": "xbyak",

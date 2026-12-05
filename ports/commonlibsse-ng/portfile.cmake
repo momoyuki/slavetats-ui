@@ -2,7 +2,7 @@ vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
     REPO alandtse/CommonLibSSE-NG
     REF "v${VERSION}"
-    SHA512 f34561dc4bf58dc670d9c4c61e8142bc305043281ff041811e00e116d80387d4acbf4afaaab822ff88876ce8bc8862b7f4fb43131353ab82c8cda290fb9622ea
+    SHA512 213facdf6cc41eba9e705481f5623932348972b4f068a28820a132f8d0e2ad442c525ff9c758a60461f9836ca1b7ce9a1dc6af4dc2744ba3cc2369947d045faa
 )
 
 vcpkg_from_github(
@@ -24,33 +24,6 @@ vcpkg_cmake_configure(
 vcpkg_cmake_install()
 vcpkg_cmake_config_fixup(PACKAGE_NAME CommonLibSSE CONFIG_PATH lib/cmake/CommonLibSSE)
 vcpkg_copy_pdbs()
-
-file(INSTALL
-    "${SOURCE_PATH}/cmake/CommonLibSSE.cmake"
-    DESTINATION "${CURRENT_PACKAGES_DIR}/share/CommonLibSSE"
-)
-file(INSTALL
-    "${SOURCE_PATH}/extern/openvr/lib/win64/openvr_api.lib"
-    DESTINATION "${CURRENT_PACKAGES_DIR}/lib"
-)
-file(COPY
-    "${OPENVR_SOURCE_PATH}/headers/"
-    DESTINATION "${CURRENT_PACKAGES_DIR}/include"
-)
-
-set(commonlibsse_targets "${CURRENT_PACKAGES_DIR}/share/CommonLibSSE/CommonLibSSE-targets.cmake")
-vcpkg_replace_string(
-    "${commonlibsse_targets}"
-    "${SOURCE_PATH}/extern/openvr/lib/win64/openvr_api.lib"
-    "\${_IMPORT_PREFIX}/lib/openvr_api.lib"
-)
-
-set(commonlibsse_config "${CURRENT_PACKAGES_DIR}/share/CommonLibSSE/CommonLibSSEConfig.cmake")
-vcpkg_replace_string(
-    "${commonlibsse_config}"
-    "find_dependency(spdlog CONFIG)"
-    "find_dependency(spdlog CONFIG)\nfind_dependency(directxtk CONFIG)"
-)
 
 file(REMOVE_RECURSE
     "${CURRENT_PACKAGES_DIR}/debug/include"

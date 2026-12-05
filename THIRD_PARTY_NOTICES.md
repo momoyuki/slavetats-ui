@@ -6,8 +6,12 @@ projects remain governed by their own license terms.
 ## Build dependencies
 
 - [CommonLibSSE-NG](https://github.com/alandtse/CommonLibSSE-NG), version
-  11.0.0 — GPL-3.0-or-later. The overlay port installs the upstream
+  17.0.0 — GPL-3.0-or-later. The overlay port installs the upstream
   `COPYING.txt` license notice.
+- [commonlib-shared](https://github.com/libxse/commonlib-shared), commit
+  `def5f6c93db28d20307d8e55a62118fc1c4f0b6c` — GPL-3.0-or-later with upstream
+  Modding Exception and GPL-3.0 Linking Exception (with Corresponding Source).
+  The overlay port installs the upstream `LICENSE` and `EXCEPTIONS` notices.
 - [nlohmann/json](https://github.com/nlohmann/json) — MIT License.
 - [DirectXTex](https://github.com/microsoft/DirectXTex) — MIT License.
 
