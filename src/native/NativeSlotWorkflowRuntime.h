@@ -130,6 +130,7 @@ public:
     [[nodiscard]] bool closeCatalogPreview(bool closeMenu);
     void retryCatalogPreview();
     void invalidateCatalogPreview() noexcept;
+    void setCatalogPreviewInvalidateHook(std::function<void()> hook) noexcept;
     void setApplyLatentHooks(
         std::function<bool()> hasLatent,
         std::function<std::optional<core::ApplyTattooResult>()> pollLatent) noexcept;
@@ -166,6 +167,7 @@ private:
     void scheduleCatalogPreviewBegin(core::CatalogPreviewContext context);
     void scheduleCatalogPreviewPaint(CatalogPreviewPaint paint);
     void scheduleCatalogPreviewCommit(CatalogPreviewCommit commit);
+    void abandonCatalogPreviewState() noexcept;
 
     NativeSlotWorkflowModel& m_model;
     ActorTargetOperation m_resolveActorTarget;
@@ -191,6 +193,7 @@ private:
     CatalogPreviewPaintOperation m_catalogPreviewPaint;
     CatalogPreviewRestoreOperation m_catalogPreviewRestore;
     CatalogPreviewCommitOperation m_catalogPreviewCommit;
+    std::function<void()> m_catalogPreviewInvalidate;
     CatalogPreviewModel m_catalogPreviewModel;
     std::optional<core::CatalogPreviewContext> m_catalogPreviewAttempt;
     std::optional<core::CatalogPreviewSessionId> m_catalogPreviewSession;
