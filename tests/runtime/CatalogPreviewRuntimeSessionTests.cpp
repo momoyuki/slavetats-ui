@@ -85,6 +85,79 @@ void validatesAuthorityOnEveryOperation() {
     expect(fixture.writes == 1, "foreign slot must not receive a restore write");
 }
 
+void slotConflictOnRestoreRetiresSessionWithoutWriting() {
+    Fixture fixture;
+    auto session = fixture.makeSession();
+    const core::CatalogPreviewBeginRequest context{0x14, 4, core::TattooArea::body, 0};
+    const auto begun = session.begin(context);
+    expect(begun.has_value(), "empty managed slot should start preview");
+    expect(session.paint({begun->sessionId, context, candidate()}).has_value(),
+        "paint should succeed before authoritative slot change");
+    const auto writesAfterPaint = fixture.writes;
+
+    fixture.slots.slots[0].occupancy = core::SlotOccupancy::external;
+    const auto restore = session.restore({begun->sessionId, context});
+    expect(!restore && restore.error().code == core::ServiceErrorCode::previewConflict,
+        "slot conflict on restore must return previewConflict");
+    expect(fixture.writes == writesAfterPaint,
+        "slot conflict on restore must never write to the changed slot");
+
+    const core::CatalogPreviewCommitRequest commit{begun->sessionId, context,
+        core::ApplyTattooRequest{.actorFormId = 0x14, .area = core::TattooArea::body,
+            .slot = 0, .section = "Pack", .name = "Mark"}};
+    expect(!session.paint({begun->sessionId, context, candidate()}) &&
+            !session.restore({begun->sessionId, context}) &&
+            !session.commit(commit),
+        "retired session must reject further paint/restore/commit calls");
+    expect(fixture.writes == writesAfterPaint && fixture.applies == 0,
+        "retired session must never write or mutate");
+
+    fixture.slots.slots[0].occupancy = core::SlotOccupancy::empty;
+    const auto reopened = session.begin(context);
+    expect(reopened.has_value() && reopened->sessionId != begun->sessionId,
+        "retiring a conflicted session must allow a fresh preview session to begin");
+}
+
+void nonConflictRestoreFailureRemainsRetryableUntilInvalidated() {
+    Fixture fixture;
+    const auto original = fixture.visual;
+    auto session = fixture.makeSession();
+    const core::CatalogPreviewBeginRequest context{0x14, 5, core::TattooArea::body, 0};
+    const auto begun = session.begin(context);
+    expect(begun.has_value(), "preview should begin before material rebuild");
+    expect(session.paint({begun->sessionId, context, candidate()}).has_value(),
+        "paint should succeed before material rebuild");
+    const auto writesAfterPaint = fixture.writes;
+
+    fixture.target.material = 99;
+    const auto failedRestore = session.restore({begun->sessionId, context});
+    expect(!failedRestore && failedRestore.error().code == core::ServiceErrorCode::previewFailed,
+        "rebuilt material on restore must return non-conflict previewFailed");
+    expect(fixture.writes == writesAfterPaint,
+        "failed restore must not write to rebuilt material");
+
+    fixture.target.material = 4;
+    const auto retriedRestore = session.restore({begun->sessionId, context});
+    expect(retriedRestore.has_value() && fixture.visual == original,
+        "retry after non-conflict restore failure must restore exact original visual");
+
+    const auto second = session.begin(context);
+    expect(second.has_value(), "second preview session should begin");
+    expect(session.paint({second->sessionId, context, candidate()}).has_value(),
+        "second session paint should succeed");
+    const auto writesBeforeAbandon = fixture.writes;
+    fixture.target.material = 100;
+    const auto unrecoverable = session.restore({second->sessionId, context});
+    expect(!unrecoverable && unrecoverable.error().code == core::ServiceErrorCode::previewFailed,
+        "unrecoverable restore must return previewFailed");
+    session.invalidate();
+    expect(fixture.writes == writesBeforeAbandon,
+        "invalidating an unrecoverable preview session must not write");
+    const auto third = session.begin(context);
+    expect(third.has_value() && third->sessionId != second->sessionId,
+        "invalidating an unrecoverable preview session must allow a fresh session to begin");
+}
+
 void untouchedSessionCanCloseAfterSlotChanges() {
     Fixture fixture;
     auto session = fixture.makeSession();
@@ -285,6 +358,8 @@ void saveChecksSlotAndRetriesSynchronizationOnly() {
 
 int main() {
     validatesAuthorityOnEveryOperation();
+    slotConflictOnRestoreRetiresSessionWithoutWriting();
+    nonConflictRestoreFailureRemainsRetryableUntilInvalidated();
     untouchedSessionCanCloseAfterSlotChanges();
     rejectsLockedAndExternalSlotsBeforeCapture();
     rejectsStaleSessionWithoutPlayerFallback();

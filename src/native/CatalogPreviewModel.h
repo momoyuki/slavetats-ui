@@ -36,6 +36,7 @@ public:
     void setGlossy(bool enabled);
     void undo();
     void close();
+    void abandon() noexcept;
     void retry();
     bool requestRepaint();
     std::optional<CatalogPreviewPaint> takePaint();
@@ -47,6 +48,8 @@ public:
     [[nodiscard]] bool restorePending() const noexcept;
     [[nodiscard]] bool open() const noexcept {return m_open;}
     [[nodiscard]] bool closing() const noexcept {return m_closing;}
+    [[nodiscard]] bool written() const noexcept {return m_written;}
+    [[nodiscard]] bool inFlight() const noexcept {return m_inFlight.has_value() || m_commitInFlight.has_value();}
     [[nodiscard]] std::optional<core::TattooEntry> selectedCandidate() const;
     [[nodiscard]] std::optional<core::TattooEntry> displayCandidate() const;
     [[nodiscard]] bool failed() const noexcept {return m_failed || m_commitFailed;}

@@ -258,6 +258,281 @@ void catalogPreviewSerializesSelectionCloseAndSave() {
         "queued preview begin must not touch a new game world after invalidation");
 }
 
+void catalogPreviewSlotConflictOnCloseAbandonsWithoutDeadlock() {
+    NativeCatalogBrowserModel catalog([] { return stui::repository::TattooCatalogSnapshot{}; });
+    NativeSlotWorkflowModel model(catalog);
+    std::vector<NativeSlotTask> scheduled;
+    int begins{}, paints{}, restores{}, foreignWrites{};
+    bool slotChanged{};
+    auto now = std::chrono::steady_clock::time_point{};
+    NativeSlotWorkflowRuntime runtime(
+        model,
+        []() -> ActorTargetResult { return ActorTarget{}; },
+        [](std::uint32_t actor, TattooArea area) {
+            auto slots = bodySlots(); slots.actorFormId = actor; slots.area = area;
+            return stui::core::TattooSlotsResult(std::move(slots));
+        },
+        [](const ApplyTattooRequest&) -> stui::core::ApplyTattooResult {
+            return std::unexpected(stui::core::ServiceError{ServiceErrorCode::applyFailed, "unused"});
+        },
+        [](const RemoveTattooRequest&) -> stui::core::RemoveTattooResult {
+            return std::unexpected(stui::core::ServiceError{ServiceErrorCode::removeFailed, "unused"});
+        },
+        [](const UpdateTattooAppearanceRequest&) -> UpdateTattooAppearanceResult {
+            return std::unexpected(stui::core::ServiceError{ServiceErrorCode::updateFailed, "unused"});
+        },
+        [](const SetTattooLockedRequest&) -> stui::core::SetTattooLockedResult {
+            return std::unexpected(stui::core::ServiceError{ServiceErrorCode::lockFailed, "unused"});
+        },
+        [&scheduled](NativeSlotTask task) { scheduled.push_back(std::move(task)); },
+        [&now] { return now; },
+        {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
+        [&begins](const stui::core::CatalogPreviewBeginRequest&)
+            -> stui::core::CatalogPreviewBeginResult {
+            return stui::core::CatalogPreviewBeginSuccess{static_cast<std::uint64_t>(++begins)};
+        },
+        [&paints, &slotChanged, &foreignWrites](const stui::core::CatalogPreviewPaintRequest&)
+            -> stui::core::CatalogPreviewPaintResult {
+            ++paints;
+            if (slotChanged) {
+                return std::unexpected(stui::core::ServiceError{
+                    ServiceErrorCode::previewConflict, "The selected slot changed during preview"});
+            }
+            return stui::core::CatalogPreviewPaintSuccess{};
+        },
+        [&restores, &slotChanged, &foreignWrites](const stui::core::CatalogPreviewRestoreRequest&)
+            -> stui::core::CatalogPreviewRestoreResult {
+            ++restores;
+            if (slotChanged) {
+                return std::unexpected(stui::core::ServiceError{
+                    ServiceErrorCode::previewConflict, "The selected slot changed during preview"});
+            }
+            ++foreignWrites;
+            return stui::core::CatalogPreviewRestoreSuccess{};
+        },
+        {});
+    const auto runNext = [&] {
+        if (scheduled.empty()) throw std::runtime_error("expected a scheduled task");
+        auto task = std::move(scheduled.front());
+        scheduled.erase(scheduled.begin());
+        task();
+    };
+
+    TattooDefinition mark;
+    mark.section = "Pack"; mark.name = "Mark"; mark.area = "Body"; mark.texturePath = "mark.dds";
+
+    // Part 1: Painted -> slot changes -> Undo fails with previewConflict -> Cancel exits cleanly + refreshes slots.
+    model.start(); runtime.pump(); runNext();
+    expect(model.selectSlot(0), "slot 0 should open catalog");
+    runtime.pump(); runNext();
+    expect(runtime.catalogPreviewActive(), "preview should be active");
+    runtime.selectCatalogPreview(mark);
+    runtime.pump(); runNext();
+    expect(paints == 1, "initial paint should succeed");
+
+    slotChanged = true;
+    runtime.undoCatalogPreview();
+    runtime.pump(); runNext();
+    expect(paints == 2 && runtime.catalogPreviewActive() && runtime.catalogPreviewError() &&
+        runtime.catalogPreviewError()->code == ServiceErrorCode::previewConflict,
+        "Undo after slot change should surface previewConflict without writing");
+    expect(runtime.closeCatalogPreview(false), "Cancel should schedule restore check");
+    runtime.pump(); runNext();
+    expect(restores == 1 && foreignWrites == 0,
+        "Cancel after slot change must not write to the foreign slot");
+    expect(!runtime.catalogPreviewActive() && !runtime.catalogPreviewError(),
+        "previewConflict on Cancel must clear preview active state and error");
+    expect(model.screen() == SlotWorkflowScreen::currentSlots,
+        "previewConflict on Cancel must return to Current Slots");
+    expect(!model.takeMenuCloseRequest(),
+        "Cancel must not request menu close");
+    expect(model.takeSlotQuery().has_value(),
+        "previewConflict on Cancel must request a fresh slot refresh");
+    expect(model.selectPlayerTarget(),
+        "returning from conflicted preview must unlock Actor target switching");
+
+    // Part 2: Painted -> slot changes -> Close / [X] / Hotkey exits menu cleanly without deadlock.
+    runtime.pump(); runNext();  // drain query from selectPlayerTarget
+    slotChanged = false;
+    expect(model.selectSlot(0), "slot 0 should reopen after conflict abandonment");
+    runtime.pump(); runNext();
+    expect(runtime.catalogPreviewActive(), "second preview should become active");
+    runtime.selectCatalogPreview(mark);
+    runtime.pump(); runNext();
+
+    slotChanged = true;
+    expect(runtime.closeCatalogPreview(true), "Close/Hotkey should schedule restore check");
+    runtime.pump(); runNext();
+    expect(restores == 2 && foreignWrites == 0,
+        "Close/Hotkey after slot change must not write to the foreign slot");
+    expect(!runtime.catalogPreviewActive() && !runtime.catalogPreviewError(),
+        "previewConflict on Close/Hotkey must clear preview state");
+    expect(model.screen() == SlotWorkflowScreen::currentSlots,
+        "previewConflict on Close/Hotkey must leave Browse");
+    expect(model.takeMenuCloseRequest(),
+        "previewConflict on Close/Hotkey must request menu close cleanly");
+}
+
+void catalogPreviewRestoreFailureAllowsRetryAndSecondCloseAbandons() {
+    NativeCatalogBrowserModel catalog([] { return stui::repository::TattooCatalogSnapshot{}; });
+    NativeSlotWorkflowModel model(catalog);
+    std::vector<NativeSlotTask> scheduled;
+    int begins{}, paints{}, restores{}, commits{}, invalidations{};
+    std::vector<stui::core::ApplyTattooMode> commitModes;
+    bool failRestore = true;
+    auto now = std::chrono::steady_clock::time_point{};
+    NativeSlotWorkflowRuntime runtime(
+        model,
+        []() -> ActorTargetResult { return ActorTarget{}; },
+        [](std::uint32_t actor, TattooArea area) {
+            auto slots = bodySlots(); slots.actorFormId = actor; slots.area = area;
+            return stui::core::TattooSlotsResult(std::move(slots));
+        },
+        [](const ApplyTattooRequest&) -> stui::core::ApplyTattooResult {
+            return std::unexpected(stui::core::ServiceError{ServiceErrorCode::applyFailed, "unused"});
+        },
+        [](const RemoveTattooRequest&) -> stui::core::RemoveTattooResult {
+            return std::unexpected(stui::core::ServiceError{ServiceErrorCode::removeFailed, "unused"});
+        },
+        [](const UpdateTattooAppearanceRequest&) -> UpdateTattooAppearanceResult {
+            return std::unexpected(stui::core::ServiceError{ServiceErrorCode::updateFailed, "unused"});
+        },
+        [](const SetTattooLockedRequest&) -> stui::core::SetTattooLockedResult {
+            return std::unexpected(stui::core::ServiceError{ServiceErrorCode::lockFailed, "unused"});
+        },
+        [&scheduled](NativeSlotTask task) { scheduled.push_back(std::move(task)); },
+        [&now] { return now; },
+        {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
+        [&begins](const stui::core::CatalogPreviewBeginRequest&)
+            -> stui::core::CatalogPreviewBeginResult {
+            return stui::core::CatalogPreviewBeginSuccess{static_cast<std::uint64_t>(++begins)};
+        },
+        [&paints](const stui::core::CatalogPreviewPaintRequest&)
+            -> stui::core::CatalogPreviewPaintResult {
+            ++paints;
+            return stui::core::CatalogPreviewPaintSuccess{};
+        },
+        [&restores, &failRestore](const stui::core::CatalogPreviewRestoreRequest&)
+            -> stui::core::CatalogPreviewRestoreResult {
+            ++restores;
+            if (failRestore) {
+                return std::unexpected(stui::core::ServiceError{
+                    ServiceErrorCode::previewFailed, "Catalog preview restore failed"});
+            }
+            return stui::core::CatalogPreviewRestoreSuccess{};
+        },
+        [&commits, &commitModes](const stui::core::CatalogPreviewCommitRequest& request)
+            -> stui::core::CatalogPreviewCommitResult {
+            ++commits;
+            commitModes.push_back(request.apply.mode);
+            return std::unexpected(stui::core::ServiceError{
+                ServiceErrorCode::synchronizeFailed, "Synchronization failed",
+                request.apply.mode == stui::core::ApplyTattooMode::applyAndSynchronize
+                    ? stui::core::MutationSideEffect::mayHaveOccurred
+                    : stui::core::MutationSideEffect::none});
+        });
+    runtime.setCatalogPreviewInvalidateHook([&invalidations] { ++invalidations; });
+    const auto runNext = [&] {
+        if (scheduled.empty()) throw std::runtime_error("expected a scheduled task");
+        auto task = std::move(scheduled.front());
+        scheduled.erase(scheduled.begin());
+        task();
+    };
+
+    TattooDefinition mark;
+    mark.section = "Pack"; mark.name = "Mark"; mark.area = "Body"; mark.texturePath = "mark.dds";
+
+    // Part 1: Non-conflict restore failure -> Retry still works -> second Close/Hotkey abandons cleanly.
+    model.start(); runtime.pump(); runNext();
+    expect(model.selectSlot(0), "slot 0 should open catalog");
+    runtime.pump(); runNext();
+    runtime.selectCatalogPreview(mark);
+    runtime.pump(); runNext();
+
+    expect(runtime.closeCatalogPreview(true), "first Close should attempt restore");
+    runtime.pump(); runNext();
+    expect(restores == 1 && runtime.catalogPreviewActive() && runtime.catalogPreviewError() &&
+        runtime.catalogPreviewError()->code == ServiceErrorCode::previewFailed &&
+        !model.takeMenuCloseRequest(),
+        "first non-conflict restore failure must stay open and retryable");
+
+    runtime.retryCatalogPreview();
+    runtime.pump(); runNext();
+    expect(restores == 2 && runtime.catalogPreviewActive() && runtime.catalogPreviewError() &&
+        runtime.catalogPreviewError()->code == ServiceErrorCode::previewFailed,
+        "Retry must attempt restore again while in failed-restore state");
+
+    expect(!runtime.closeCatalogPreview(true),
+        "second Close/Hotkey in failed-restore state must abandon and permit immediate menu close");
+    expect(!runtime.catalogPreviewActive() && !runtime.catalogPreviewError() &&
+        model.screen() == SlotWorkflowScreen::currentSlots,
+        "abandoning failed restore must clear preview state and leave Browse");
+    expect(scheduled.size() == 1 && invalidations == 0,
+        "abandoning failed restore must schedule runtime invalidation on game thread");
+    runNext();
+    expect(invalidations == 1 && restores == 2,
+        "scheduled runtime invalidation must retire stale session without calling restore");
+    runtime.pump();
+    expect(restores == 2 && scheduled.empty(),
+        "abandoning failed restore must not schedule another restore write");
+
+    // Part 2: Non-conflict restore failure -> second Cancel abandons cleanly and requests slot refresh.
+    expect(model.selectSlot(0), "slot 0 should reopen after abandoning failed restore");
+    runtime.pump(); runNext();
+    runtime.selectCatalogPreview(mark);
+    runtime.pump(); runNext();
+    expect(runtime.closeCatalogPreview(false), "first Cancel should attempt restore");
+    runtime.pump(); runNext();
+    expect(restores == 3 && runtime.catalogPreviewActive() && runtime.catalogPreviewError() &&
+        invalidations == 1,
+        "first Cancel restore failure must remain retryable without invalidating yet");
+    expect(!runtime.closeCatalogPreview(false),
+        "second Cancel in failed-restore state must abandon cleanly");
+    expect(!runtime.catalogPreviewActive() && !runtime.catalogPreviewError() &&
+        model.screen() == SlotWorkflowScreen::currentSlots &&
+        !model.takeMenuCloseRequest(),
+        "second Cancel must return to Current Slots without closing the menu");
+    expect(model.takeSlotQuery().has_value(),
+        "second Cancel abandon must request a slot refresh");
+    expect(scheduled.size() == 1, "second Cancel abandon must schedule runtime invalidation");
+    runNext();
+    expect(invalidations == 2 && restores == 3,
+        "second Cancel runtime invalidation must retire stale session without writing");
+
+    // Part 3: m_written == true on failing sync retry -> first Close keeps Retry Sync without restore;
+    // second Close abandons safely without repeating apply or calling restore.
+    expect(model.selectSlot(0), "slot 0 should reopen for sync-failure close test");
+    runtime.pump(); runNext();
+    runtime.selectCatalogPreview(mark);
+    runtime.pump(); runNext();
+    expect(runtime.saveCatalogPreview(), "Save should be queued");
+    runtime.pump(); runNext();
+    expect(commits == 1 && commitModes.back() == stui::core::ApplyTattooMode::applyAndSynchronize &&
+        runtime.catalogPreviewActive() && runtime.catalogPreviewError() &&
+        runtime.catalogPreviewError()->code == ServiceErrorCode::synchronizeFailed,
+        "initial Save sync failure must keep preview open with synchronizeFailed");
+    expect(runtime.closeCatalogPreview(true),
+        "first Close after written Save failure must keep Retry Sync available");
+    runtime.pump();
+    expect(restores == 3 && scheduled.empty() && invalidations == 2,
+        "Close after written Save must not schedule restore or invalidate before retry");
+    runtime.retryCatalogPreview();
+    runtime.pump(); runNext();
+    expect(commits == 2 && commitModes.back() == stui::core::ApplyTattooMode::synchronizeOnly &&
+        runtime.catalogPreviewActive() && runtime.catalogPreviewError(),
+        "Retry after written Save must run synchronizeOnly without repeating apply");
+    expect(!runtime.closeCatalogPreview(true),
+        "subsequent Close after failing sync retry must abandon without trapping the user");
+    expect(!runtime.catalogPreviewActive() && !runtime.catalogPreviewError() &&
+        model.screen() == SlotWorkflowScreen::currentSlots &&
+        restores == 3 && commits == 2,
+        "abandoning failed sync retry must not restore old visual or repeat writes");
+    expect(scheduled.size() == 1, "abandoning failed sync retry must schedule runtime invalidation");
+    runNext();
+    expect(invalidations == 3 && restores == 3 && commits == 2,
+        "runtime invalidation after failed sync retry must retire session without writes");
+}
+
 void nearbyScanRunsOncePerOpenAndPrecedesSelectedActorQuery() {
     NativeCatalogBrowserModel catalog([] { return stui::repository::TattooCatalogSnapshot{}; });
     NativeSlotWorkflowModel model(catalog);
@@ -1465,6 +1740,10 @@ int main() {
     int failures = 0;
     failures += run("catalog preview serializes selection, Cancel and Save",
         catalogPreviewSerializesSelectionCloseAndSave);
+    failures += run("catalog preview slot conflict on close abandons without deadlock",
+        catalogPreviewSlotConflictOnCloseAbandonsWithoutDeadlock);
+    failures += run("catalog preview restore failure allows retry and second close abandons",
+        catalogPreviewRestoreFailureAllowsRetryAndSecondCloseAbandons);
     failures += run("nearby scan runs once per open and precedes selected Actor query",
         nearbyScanRunsOncePerOpenAndPrecedesSelectedActorQuery);
     failures += run("explicit NPC scan runs once and queries selected Actor",
