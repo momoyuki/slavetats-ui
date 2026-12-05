@@ -1,6 +1,7 @@
 #include "native/NativeSlotWorkflowRuntime.h"
 
 #include <expected>
+#include <type_traits>
 #include <utility>
 
 namespace stui::native {
@@ -189,7 +190,20 @@ void NativeSlotWorkflowRuntime::retryCatalogPreview() {
 }
 
 void NativeSlotWorkflowRuntime::abandonCatalogPreviewState() noexcept {
-    ++m_catalogPreviewEpoch;
+    bool clearedPendingPreviewPoll = false;
+    {
+        const std::scoped_lock lock(m_pendingLatentPollMutex);
+        m_catalogPreviewEpoch.fetch_add(1);
+        if (m_pendingLatentPoll &&
+            std::holds_alternative<PendingCatalogPreviewCommitPoll>(
+                *m_pendingLatentPoll)) {
+            m_pendingLatentPoll.reset();
+            clearedPendingPreviewPoll = true;
+        }
+    }
+    if (clearedPendingPreviewPoll) {
+        m_inFlight.store(false);
+    }
     m_catalogPreviewModel.abandon();
     m_catalogPreviewAttempt.reset();
     m_catalogPreviewSession.reset();
@@ -291,6 +305,10 @@ void NativeSlotWorkflowRuntime::pump() {
     const auto now = m_livePreviewClock();
     m_model.advanceLivePreview(now);
 
+    if (dispatchPendingLatentPoll(now)) {
+        return;
+    }
+
     bool expected = false;
     if (!m_inFlight.compare_exchange_strong(expected, true)) {
         return;
@@ -313,6 +331,7 @@ void NativeSlotWorkflowRuntime::pump() {
         return;
     }
     if (auto apply = m_model.takeApplyRequest()) {
+        recordLatentPollTimestamp(now);
         scheduleApply(std::move(*apply));
         return;
     }
@@ -345,6 +364,10 @@ void NativeSlotWorkflowRuntime::pump() {
         return;
     }
     if (auto loadoutActor = m_model.takeTattooLoadoutActorRequest()) {
+        if (loadoutActor->operation == TattooLoadoutActorOperation::restore ||
+            loadoutActor->operation == TattooLoadoutActorOperation::retrySynchronization) {
+            recordLatentPollTimestamp(now);
+        }
         scheduleTattooLoadoutActor(std::move(*loadoutActor));
         return;
     }
@@ -355,6 +378,7 @@ void NativeSlotWorkflowRuntime::pump() {
             return;
         }
         if (auto commit = m_catalogPreviewModel.takeCommit()) {
+            recordLatentPollTimestamp(now);
             scheduleCatalogPreviewCommit(std::move(*commit));
             return;
         }
@@ -373,16 +397,65 @@ void NativeSlotWorkflowRuntime::pump() {
     m_inFlight.store(false);
 }
 
+void NativeSlotWorkflowRuntime::recordLatentPollTimestamp(
+    std::chrono::steady_clock::time_point now) {
+    const std::scoped_lock lock(m_pendingLatentPollMutex);
+    m_lastLatentPollAt = now;
+}
+
+bool NativeSlotWorkflowRuntime::dispatchPendingLatentPoll(
+    std::chrono::steady_clock::time_point now) {
+    std::optional<PendingLatentPoll> ready;
+    bool staleCatalogPreview = false;
+    {
+        const std::scoped_lock lock(m_pendingLatentPollMutex);
+        if (!m_pendingLatentPoll) {
+            return false;
+        }
+        if (const auto* preview =
+                std::get_if<PendingCatalogPreviewCommitPoll>(&*m_pendingLatentPoll);
+            preview && preview->epoch != m_catalogPreviewEpoch.load()) {
+            m_pendingLatentPoll.reset();
+            staleCatalogPreview = true;
+        } else if (m_lastLatentPollAt &&
+            now - *m_lastLatentPollAt < kLatentPollMinInterval) {
+            return true;
+        } else {
+            ready = std::move(m_pendingLatentPoll);
+            m_pendingLatentPoll.reset();
+            m_lastLatentPollAt = now;
+        }
+    }
+    if (staleCatalogPreview) {
+        m_inFlight.store(false);
+        return false;
+    }
+    std::visit(
+        [this](auto&& pending) {
+            using T = std::decay_t<decltype(pending)>;
+            if constexpr (std::is_same_v<T, PendingCatalogPreviewCommitPoll>) {
+                scheduleCatalogPreviewCommitLatentPoll(
+                    std::move(pending.commit), pending.epoch, pending.attempt);
+            } else if constexpr (std::is_same_v<T, PendingApplyPoll>) {
+                scheduleApplyLatentPoll(std::move(pending.ticket), pending.attempt);
+            } else if constexpr (std::is_same_v<T, PendingTattooLoadoutPoll>) {
+                scheduleTattooLoadoutLatentPoll(std::move(pending.ticket), pending.attempt);
+            }
+        },
+        std::move(*ready));
+    return true;
+}
+
 void NativeSlotWorkflowRuntime::scheduleCatalogPreviewBegin(
     core::CatalogPreviewContext context) {
     m_catalogPreviewAttempt = context;
     m_catalogPreviewBeginPending = true;
     m_model.setCatalogPreviewActive(true);
-    const auto epoch = m_catalogPreviewEpoch;
+    const auto epoch = m_catalogPreviewEpoch.load();
     NativeSlotTask task = [this, context, epoch] {
         {
         InFlightGuard guard(m_inFlight);
-        if (epoch != m_catalogPreviewEpoch) return;
+        if (epoch != m_catalogPreviewEpoch.load()) return;
         core::CatalogPreviewBeginResult result = std::unexpected(operationError(
             core::ServiceErrorCode::previewUnavailable,
             "Catalog preview is unavailable."));
@@ -423,11 +496,11 @@ void NativeSlotWorkflowRuntime::scheduleCatalogPreviewBegin(
 void NativeSlotWorkflowRuntime::scheduleCatalogPreviewPaint(CatalogPreviewPaint paint) {
     const auto session = *m_catalogPreviewSession;
     const bool closing = m_catalogPreviewModel.closing();
-    const auto epoch = m_catalogPreviewEpoch;
+    const auto epoch = m_catalogPreviewEpoch.load();
     NativeSlotTask task = [this, paint = std::move(paint), session, closing, epoch] {
         {
         InFlightGuard guard(m_inFlight);
-        if (epoch != m_catalogPreviewEpoch) return;
+        if (epoch != m_catalogPreviewEpoch.load()) return;
         const core::CatalogPreviewContext context{paint.context.actorFormId,
             paint.context.generation, paint.context.area, paint.context.slot};
         core::ServiceError error = operationError(core::ServiceErrorCode::previewFailed,
@@ -476,10 +549,10 @@ void NativeSlotWorkflowRuntime::scheduleCatalogPreviewPaint(CatalogPreviewPaint 
 
 void NativeSlotWorkflowRuntime::scheduleCatalogPreviewCommit(CatalogPreviewCommit commit) {
     const auto request = catalogPreviewCommitRequest(commit, *m_catalogPreviewSession);
-    const auto epoch = m_catalogPreviewEpoch;
+    const auto epoch = m_catalogPreviewEpoch.load();
     m_inFlight.store(true);
     NativeSlotTask task = [this, commit = std::move(commit), request, epoch]() mutable {
-        if (epoch != m_catalogPreviewEpoch) {
+        if (epoch != m_catalogPreviewEpoch.load()) {
             m_inFlight.store(false);
             return;
         }
@@ -489,7 +562,19 @@ void NativeSlotWorkflowRuntime::scheduleCatalogPreviewCommit(CatalogPreviewCommi
             if (m_catalogPreviewCommit) result = m_catalogPreviewCommit(request);
         } catch (...) {}
         if (result && m_applyHasLatent && m_applyHasLatent()) {
-            scheduleCatalogPreviewCommitLatentPoll(std::move(commit), epoch, 0);
+            bool stale = false;
+            {
+                const std::scoped_lock lock(m_pendingLatentPollMutex);
+                if (epoch != m_catalogPreviewEpoch.load()) {
+                    stale = true;
+                } else {
+                    m_pendingLatentPoll = PendingCatalogPreviewCommitPoll{
+                        std::move(commit), epoch, 0};
+                }
+            }
+            if (stale) {
+                m_inFlight.store(false);
+            }
             return;
         }
         const bool written = result ||
@@ -526,7 +611,7 @@ void NativeSlotWorkflowRuntime::scheduleCatalogPreviewCommit(CatalogPreviewCommi
 void NativeSlotWorkflowRuntime::scheduleCatalogPreviewCommitLatentPoll(
     CatalogPreviewCommit commit, std::uint64_t epoch, int attempt) {
     NativeSlotTask task = [this, commit = std::move(commit), epoch, attempt]() mutable {
-        if (epoch != m_catalogPreviewEpoch) {
+        if (epoch != m_catalogPreviewEpoch.load()) {
             m_inFlight.store(false);
             return;
         }
@@ -547,7 +632,7 @@ void NativeSlotWorkflowRuntime::scheduleCatalogPreviewCommitLatentPoll(
                 "Queued catalog Save poll failed."));
         }
         if (!polled) {
-            if (attempt + 1 >= 30) {
+            if (attempt + 1 >= kLatentPollMaxAttempts) {
                 m_catalogPreviewModel.completeCommit(commit, false, true);
                 m_catalogPreviewError = operationError(
                     core::ServiceErrorCode::applyFailed,
@@ -555,7 +640,19 @@ void NativeSlotWorkflowRuntime::scheduleCatalogPreviewCommitLatentPoll(
                 m_inFlight.store(false);
                 return;
             }
-            scheduleCatalogPreviewCommitLatentPoll(std::move(commit), epoch, attempt + 1);
+            bool stale = false;
+            {
+                const std::scoped_lock lock(m_pendingLatentPollMutex);
+                if (epoch != m_catalogPreviewEpoch.load()) {
+                    stale = true;
+                } else {
+                    m_pendingLatentPoll = PendingCatalogPreviewCommitPoll{
+                        std::move(commit), epoch, attempt + 1};
+                }
+            }
+            if (stale) {
+                m_inFlight.store(false);
+            }
             return;
         }
         const bool success = polled->has_value();
@@ -763,7 +860,10 @@ void NativeSlotWorkflowRuntime::scheduleApply(SlotApplyTicket ticket) {
         } catch (...) {
         }
         if (m_applyHasLatent && m_applyHasLatent()) {
-            scheduleApplyLatentPoll(std::move(ticket), 0);
+            {
+                const std::scoped_lock lock(m_pendingLatentPollMutex);
+                m_pendingLatentPoll = PendingApplyPoll{std::move(ticket), 0};
+            }
             return;
         }
         m_model.completeApply(ticket.generation, std::move(result));
@@ -803,16 +903,21 @@ void NativeSlotWorkflowRuntime::scheduleApplyLatentPoll(
                 "Queued tattoo apply poll failed."));
         }
         if (!polled) {
-            if (attempt + 1 >= 30) {
+            if (attempt + 1 >= kLatentPollMaxAttempts) {
                 m_model.completeApply(
                     ticket.generation,
-                    std::unexpected(operationError(
-                        core::ServiceErrorCode::applyFailed,
-                        "Queued tattoo add did not appear before synchronize")));
+                    std::unexpected(core::ServiceError{
+                        .code = core::ServiceErrorCode::applyFailed,
+                        .message = "Queued tattoo add did not appear before synchronize",
+                        .mutationSideEffect = core::MutationSideEffect::mayHaveOccurred,
+                    }));
                 m_inFlight.store(false);
                 return;
             }
-            scheduleApplyLatentPoll(std::move(ticket), attempt + 1);
+            {
+                const std::scoped_lock lock(m_pendingLatentPollMutex);
+                m_pendingLatentPoll = PendingApplyPoll{std::move(ticket), attempt + 1};
+            }
             return;
         }
         m_model.completeApply(ticket.generation, std::move(*polled));
@@ -1084,7 +1189,10 @@ void NativeSlotWorkflowRuntime::scheduleTattooLoadoutActor(
                         {ticket.actorFormId, *ticket.loadout, ticket.approvedPlan});
                 }
                 if (m_loadoutHasLatent && m_loadoutHasLatent()) {
-                    scheduleTattooLoadoutLatentPoll(std::move(ticket), 0);
+                    {
+                        const std::scoped_lock lock(m_pendingLatentPollMutex);
+                        m_pendingLatentPoll = PendingTattooLoadoutPoll{std::move(ticket), 0};
+                    }
                     return;
                 }
                 const std::scoped_lock lock(m_tattooLoadoutCompletionMutex);
@@ -1101,7 +1209,10 @@ void NativeSlotWorkflowRuntime::scheduleTattooLoadoutActor(
                 }
                 // Retry may start a v2 latent rollback wait; poll like restore.
                 if (m_loadoutHasLatent && m_loadoutHasLatent()) {
-                    scheduleTattooLoadoutLatentPoll(std::move(ticket), 0);
+                    {
+                        const std::scoped_lock lock(m_pendingLatentPollMutex);
+                        m_pendingLatentPoll = PendingTattooLoadoutPoll{std::move(ticket), 0};
+                    }
                     return;
                 }
                 const std::scoped_lock lock(m_tattooLoadoutCompletionMutex);
@@ -1184,7 +1295,7 @@ void NativeSlotWorkflowRuntime::scheduleTattooLoadoutLatentPoll(
             });
         }
         if (!polled) {
-            if (attempt + 1 >= 30) {
+            if (attempt + 1 >= kLoadoutLatentPollMaxAttempts) {
                 const std::scoped_lock lock(m_tattooLoadoutCompletionMutex);
                 m_tattooLoadoutRestoreCompletions.emplace_back(
                     ticket.targetGeneration,
@@ -1197,7 +1308,10 @@ void NativeSlotWorkflowRuntime::scheduleTattooLoadoutLatentPoll(
                 m_inFlight.store(false);
                 return;
             }
-            scheduleTattooLoadoutLatentPoll(std::move(ticket), attempt + 1);
+            {
+                const std::scoped_lock lock(m_pendingLatentPollMutex);
+                m_pendingLatentPoll = PendingTattooLoadoutPoll{std::move(ticket), attempt + 1};
+            }
             return;
         }
         {
