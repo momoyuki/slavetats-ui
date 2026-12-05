@@ -10,6 +10,7 @@
 #include <mutex>
 #include <optional>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace stui::native {
@@ -62,6 +63,10 @@ struct NearbyActorRuntimeTag {};
 
 class NativeSlotWorkflowRuntime {
 public:
+    static constexpr auto kLatentPollMinInterval = std::chrono::milliseconds(16);
+    // Matches SlaveTatsRuntime::latentAddMaxAttempts.
+    static constexpr int kLatentPollMaxAttempts = 30;
+
     NativeSlotWorkflowRuntime(
         NativeSlotWorkflowModel& model,
         ActorTargetOperation resolveActorTarget,
@@ -140,6 +145,25 @@ public:
     [[nodiscard]] bool catalogPreviewEnabled() const noexcept;
 
 private:
+    struct PendingCatalogPreviewCommitPoll {
+        CatalogPreviewCommit commit;
+        std::uint64_t epoch{};
+        int attempt{};
+    };
+    struct PendingApplyPoll {
+        SlotApplyTicket ticket;
+        int attempt{};
+    };
+    struct PendingTattooLoadoutPoll {
+        TattooLoadoutActorTicket ticket;
+        int attempt{};
+    };
+    using PendingLatentPoll = std::variant<
+        PendingCatalogPreviewCommitPoll,
+        PendingApplyPoll,
+        PendingTattooLoadoutPoll>;
+
+    bool dispatchPendingLatentPoll(std::chrono::steady_clock::time_point now);
     void scheduleApplyLatentPoll(SlotApplyTicket ticket, int attempt);
     void scheduleCatalogPreviewCommitLatentPoll(
         CatalogPreviewCommit commit,
@@ -200,7 +224,11 @@ private:
     bool m_catalogPreviewCancelBegin{};
     bool m_catalogPreviewCloseRequested{};
     bool m_catalogPreviewCloseMenu{};
-    std::uint64_t m_catalogPreviewEpoch{};
+    std::atomic<std::uint64_t> m_catalogPreviewEpoch{0};
+    std::mutex m_pendingLatentPollMutex;
+    std::optional<PendingLatentPoll> m_pendingLatentPoll;
+    // Accessed only on the pump() thread.
+    std::optional<std::chrono::steady_clock::time_point> m_lastLatentPollAt;
     std::mutex m_favoriteCompletionMutex;
     std::vector<std::pair<std::uint64_t, runtime::FavoriteResult>> m_favoriteCompletions;
     std::mutex m_recentTattooCompletionMutex;

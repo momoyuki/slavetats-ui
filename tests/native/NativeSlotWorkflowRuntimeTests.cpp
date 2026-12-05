@@ -1447,6 +1447,740 @@ void loadoutStoreAndPreviewPublishThroughMailboxes() {
     fixture.runtime.pump();
 }
 
+void catalogPreviewCommitLatentPollPacesOnePerFrameAndSucceedsOnThirdPoll() {
+    NativeCatalogBrowserModel catalog([] { return stui::repository::TattooCatalogSnapshot{}; });
+    NativeSlotWorkflowModel model(catalog);
+    int queryCount{}, begins{}, paints{}, commits{}, pollCount{};
+    bool hasLatent = false;
+    auto now = std::chrono::steady_clock::time_point{};
+    NativeSlotWorkflowRuntime runtime(
+        model,
+        []() -> ActorTargetResult { return ActorTarget{}; },
+        [&queryCount](std::uint32_t actor, TattooArea area) {
+            ++queryCount;
+            auto slots = bodySlots();
+            slots.actorFormId = actor;
+            slots.area = area;
+            return stui::core::TattooSlotsResult(std::move(slots));
+        },
+        [](const ApplyTattooRequest&) -> stui::core::ApplyTattooResult {
+            return std::unexpected(stui::core::ServiceError{
+                ServiceErrorCode::applyFailed, "unused"});
+        },
+        [](const RemoveTattooRequest&) -> stui::core::RemoveTattooResult {
+            return std::unexpected(stui::core::ServiceError{
+                ServiceErrorCode::removeFailed, "unused"});
+        },
+        [](const UpdateTattooAppearanceRequest&) -> UpdateTattooAppearanceResult {
+            return std::unexpected(stui::core::ServiceError{
+                ServiceErrorCode::updateFailed, "unused"});
+        },
+        [](const SetTattooLockedRequest&) -> stui::core::SetTattooLockedResult {
+            return std::unexpected(stui::core::ServiceError{
+                ServiceErrorCode::lockFailed, "unused"});
+        },
+        [](NativeSlotTask task) { task(); },
+        [&now] { return now; },
+        {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
+        [&begins](const stui::core::CatalogPreviewBeginRequest&)
+            -> stui::core::CatalogPreviewBeginResult {
+            return stui::core::CatalogPreviewBeginSuccess{static_cast<std::uint64_t>(++begins)};
+        },
+        [&paints](const stui::core::CatalogPreviewPaintRequest&)
+            -> stui::core::CatalogPreviewPaintResult {
+            ++paints;
+            return stui::core::CatalogPreviewPaintSuccess{};
+        },
+        [](const stui::core::CatalogPreviewRestoreRequest&)
+            -> stui::core::CatalogPreviewRestoreResult {
+            return stui::core::CatalogPreviewRestoreSuccess{};
+        },
+        [&commits, &hasLatent](const stui::core::CatalogPreviewCommitRequest& request)
+            -> stui::core::CatalogPreviewCommitResult {
+            ++commits;
+            hasLatent = true;
+            return stui::core::ApplyTattooSuccess{
+                request.apply.actorFormId,
+                request.apply.area,
+                request.apply.slot,
+                request.apply.section,
+                request.apply.name,
+            };
+        });
+    runtime.setApplyLatentHooks(
+        [&hasLatent] { return hasLatent; },
+        [&pollCount, &hasLatent]() -> std::optional<stui::core::ApplyTattooResult> {
+            ++pollCount;
+            if (pollCount < 3) return std::nullopt;
+            hasLatent = false;
+            return stui::core::ApplyTattooSuccess{
+                .actorFormId = 0x14,
+                .area = TattooArea::body,
+                .slot = 0,
+                .section = "Pack",
+                .name = "Mark",
+            };
+        });
+
+    model.start();
+    runtime.pump();
+    expect(model.selectSlot(0), "empty slot should open catalog");
+    runtime.pump();
+    expect(runtime.catalogPreviewActive(), "preview should open with immediate scheduler");
+    TattooDefinition mark;
+    mark.section = "Pack";
+    mark.name = "Mark";
+    mark.area = "Body";
+    mark.texturePath = "mark.dds";
+    runtime.selectCatalogPreview(mark);
+    runtime.pump();
+    expect(paints == 1, "selection should paint before Save");
+    expect(runtime.saveCatalogPreview(), "pinned tattoo should queue Save");
+
+    const int queriesBeforeCommit = queryCount;
+    runtime.pump();
+    expect(commits == 1 && pollCount == 0 && runtime.catalogPreviewActive() &&
+            !runtime.catalogPreviewError(),
+        "initial preview commit must not synchronously spin latent polls in the same frame");
+
+    model.refreshSelectedArea();
+    for (const auto step : {0ms, 5ms, 10ms}) {
+        now += step;
+        runtime.pump();
+        expect(pollCount == 0 && queryCount == queriesBeforeCommit,
+            "rapid pumps below 16ms must dispatch 0 polls and keep in-flight guard held");
+    }
+
+    now += 1ms;
+    runtime.pump();
+    expect(pollCount == 1 && runtime.catalogPreviewActive() && !runtime.catalogPreviewError() &&
+            queryCount == queriesBeforeCommit,
+        "16ms tick must dispatch exactly poll 1 and stay in-flight");
+
+    now += 15ms;
+    runtime.pump();
+    expect(pollCount == 1, "sub-16ms tick after poll 1 must dispatch 0 polls");
+
+    now += 1ms;
+    runtime.pump();
+    expect(pollCount == 2 && runtime.catalogPreviewActive() && !runtime.catalogPreviewError(),
+        "second 16ms tick must dispatch exactly poll 2");
+
+    now += 16ms;
+    runtime.pump();
+    expect(pollCount == 3 && commits == 1 && !runtime.catalogPreviewActive() &&
+            !runtime.catalogPreviewError(),
+        "third 16ms tick must complete preview commit cleanly without Retry");
+
+    runtime.pump();
+    expect(queryCount == queriesBeforeCommit + 1,
+        "completed preview latent commit must release in-flight guard for refresh");
+}
+
+void applyLatentPollPacesOnePerFrameAndSucceedsOnThirdPoll() {
+    NativeCatalogBrowserModel catalog([] { return stui::repository::TattooCatalogSnapshot{}; });
+    NativeSlotWorkflowModel model(catalog);
+    int queryCount{}, applyCount{}, favoriteCount{}, pollCount{};
+    bool hasLatent = false;
+    auto now = std::chrono::steady_clock::time_point{};
+    NativeSlotWorkflowRuntime runtime(
+        model,
+        []() -> ActorTargetResult { return ActorTarget{}; },
+        [&queryCount](std::uint32_t actor, TattooArea area) {
+            ++queryCount;
+            auto slots = bodySlots();
+            slots.actorFormId = actor;
+            slots.area = area;
+            return stui::core::TattooSlotsResult(std::move(slots));
+        },
+        [&applyCount, &hasLatent](const ApplyTattooRequest& request)
+            -> stui::core::ApplyTattooResult {
+            ++applyCount;
+            hasLatent = true;
+            return ApplyTattooSuccess{
+                .actorFormId = request.actorFormId,
+                .area = request.area,
+                .slot = request.slot,
+                .section = request.section,
+                .name = request.name,
+            };
+        },
+        [](const RemoveTattooRequest&) -> stui::core::RemoveTattooResult {
+            return std::unexpected(stui::core::ServiceError{
+                ServiceErrorCode::removeFailed, "unused"});
+        },
+        [](const UpdateTattooAppearanceRequest&) -> UpdateTattooAppearanceResult {
+            return std::unexpected(stui::core::ServiceError{
+                ServiceErrorCode::updateFailed, "unused"});
+        },
+        [](const SetTattooLockedRequest&) -> stui::core::SetTattooLockedResult {
+            return std::unexpected(stui::core::ServiceError{
+                ServiceErrorCode::lockFailed, "unused"});
+        },
+        [](NativeSlotTask task) { task(); },
+        [&now] { return now; },
+        [&favoriteCount](const stui::repository::FavoriteIdentity&, bool)
+            -> stui::runtime::FavoriteResult {
+            ++favoriteCount;
+            return stui::runtime::FavoriteList{};
+        });
+    runtime.setApplyLatentHooks(
+        [&hasLatent] { return hasLatent; },
+        [&pollCount, &hasLatent]() -> std::optional<stui::core::ApplyTattooResult> {
+            ++pollCount;
+            if (pollCount < 3) return std::nullopt;
+            hasLatent = false;
+            return ApplyTattooSuccess{
+                .actorFormId = 0x14,
+                .area = TattooArea::body,
+                .slot = 1,
+                .section = "Marks",
+                .name = "Rose",
+            };
+        });
+
+    model.start();
+    runtime.pump();
+    expect(model.selectSlot(1), "empty slot selection should succeed");
+    const auto selected = tattoo();
+    model.selectTattoo(selected);
+    expect(model.confirmApply(), "Apply confirmation should succeed");
+
+    runtime.pump();
+    expect(applyCount == 1 && pollCount == 0 &&
+            model.screen() == SlotWorkflowScreen::applying && !model.error(),
+        "initial Apply must not synchronously spin latent polls in the same frame");
+
+    expect(model.requestFavorite(selected, true), "concurrent favorite request should queue");
+    for (const auto step : {0ms, 8ms, 7ms}) {
+        now += step;
+        runtime.pump();
+        expect(pollCount == 0 && favoriteCount == 0,
+            "rapid pumps below 16ms must dispatch 0 apply polls and block concurrent ops");
+    }
+
+    now += 1ms;
+    runtime.pump();
+    expect(pollCount == 1 && model.screen() == SlotWorkflowScreen::applying &&
+            favoriteCount == 0,
+        "16ms tick must dispatch exactly apply poll 1");
+
+    now += 15ms;
+    runtime.pump();
+    expect(pollCount == 1, "sub-16ms tick after apply poll 1 must dispatch 0 polls");
+
+    now += 1ms;
+    runtime.pump();
+    expect(pollCount == 2 && model.screen() == SlotWorkflowScreen::applying,
+        "second 16ms tick must dispatch exactly apply poll 2");
+
+    now += 16ms;
+    runtime.pump();
+    expect(pollCount == 3 && applyCount == 1 &&
+            model.screen() == SlotWorkflowScreen::currentSlots && !model.error(),
+        "third 16ms tick must complete Apply cleanly without Retry");
+
+    const int queriesBeforeRelease = queryCount;
+    runtime.pump();
+    runtime.pump();
+    expect(queryCount == queriesBeforeRelease + 1 && favoriteCount == 1,
+        "completed latent Apply must release in-flight guard for refresh and queued ops");
+}
+
+void loadoutRestoreLatentPollPacesOnePerFrameAndSucceedsOnThirdPoll() {
+    NativeCatalogBrowserModel catalog([] { return stui::repository::TattooCatalogSnapshot{}; });
+    NativeSlotWorkflowModel model(catalog);
+    stui::core::TattooLoadout saved{.name = "Crimson Set"};
+    int queryCount{}, restoreCount{}, favoriteCount{}, pollCount{};
+    bool hasLatent = false;
+    auto now = std::chrono::steady_clock::time_point{};
+    NativeSlotWorkflowRuntime runtime(
+        model,
+        []() -> ActorTargetResult { return ActorTarget{}; },
+        [&queryCount](std::uint32_t actor, TattooArea area) {
+            ++queryCount;
+            auto slots = bodySlots();
+            slots.actorFormId = actor;
+            slots.area = area;
+            return stui::core::TattooSlotsResult(std::move(slots));
+        },
+        [](const ApplyTattooRequest&) -> stui::core::ApplyTattooResult {
+            return std::unexpected(stui::core::ServiceError{
+                ServiceErrorCode::applyFailed, "unused"});
+        },
+        [](const RemoveTattooRequest&) -> stui::core::RemoveTattooResult {
+            return std::unexpected(stui::core::ServiceError{
+                ServiceErrorCode::removeFailed, "unused"});
+        },
+        [](const UpdateTattooAppearanceRequest&) -> UpdateTattooAppearanceResult {
+            return std::unexpected(stui::core::ServiceError{
+                ServiceErrorCode::updateFailed, "unused"});
+        },
+        [](const SetTattooLockedRequest&) -> stui::core::SetTattooLockedResult {
+            return std::unexpected(stui::core::ServiceError{
+                ServiceErrorCode::lockFailed, "unused"});
+        },
+        [](NativeSlotTask task) { task(); },
+        [&now] { return now; },
+        [&favoriteCount](const stui::repository::FavoriteIdentity&, bool)
+            -> stui::runtime::FavoriteResult {
+            ++favoriteCount;
+            return stui::runtime::FavoriteList{};
+        },
+        {}, {}, {},
+        [&saved](const stui::native::TattooLoadoutStoreTicket&)
+            -> stui::runtime::TattooLoadoutResult {
+            return stui::core::TattooLoadoutList{saved};
+        },
+        {},
+        [](const stui::core::PreviewTattooLoadoutRequest& request)
+            -> stui::core::PreviewTattooLoadoutResult {
+            return stui::core::TattooLoadoutPreviewValue{
+                .actorFormId = request.actorFormId,
+                .plan = {.actorFormId = request.actorFormId},
+            };
+        },
+        [&restoreCount, &hasLatent](const stui::core::RestoreTattooLoadoutRequest& request)
+            -> stui::core::RestoreTattooLoadoutResult {
+            ++restoreCount;
+            hasLatent = true;
+            return stui::core::TattooLoadoutRestoreResultValue{
+                .actorFormId = request.actorFormId,
+            };
+        });
+    runtime.setLoadoutLatentHooks(
+        [&hasLatent] { return hasLatent; },
+        [&pollCount, &hasLatent]() -> std::optional<stui::core::RestoreTattooLoadoutResult> {
+            ++pollCount;
+            if (pollCount < 3) return std::nullopt;
+            hasLatent = false;
+            return stui::core::TattooLoadoutRestoreResultValue{
+                .actorFormId = 0x14,
+            };
+        });
+
+    model.initializeTattooLoadouts();
+    runtime.pump();
+    runtime.pump();
+    model.selectTattooLoadout(0);
+    expect(model.requestTattooLoadoutPreview(), "loadout preview intent should succeed");
+    runtime.pump();
+    runtime.pump();
+    expect(model.confirmTattooLoadoutRestore(), "approved restore should queue");
+
+    runtime.pump();
+    expect(restoreCount == 1 && pollCount == 0 && model.tattooLoadoutActorPending() &&
+            !model.error(),
+        "initial loadout restore must not synchronously spin latent polls in the same frame");
+
+    expect(model.requestFavorite(tattoo(), true), "concurrent favorite request should queue");
+    for (const auto step : {0ms, 10ms, 5ms}) {
+        now += step;
+        runtime.pump();
+        expect(pollCount == 0 && favoriteCount == 0,
+            "rapid pumps below 16ms must dispatch 0 loadout polls and block concurrent ops");
+    }
+
+    now += 1ms;
+    runtime.pump();
+    expect(pollCount == 1 && model.tattooLoadoutActorPending() && favoriteCount == 0,
+        "16ms tick must dispatch exactly loadout poll 1");
+
+    now += 15ms;
+    runtime.pump();
+    expect(pollCount == 1, "sub-16ms tick after loadout poll 1 must dispatch 0 polls");
+
+    now += 1ms;
+    runtime.pump();
+    expect(pollCount == 2 && model.tattooLoadoutActorPending(),
+        "second 16ms tick must dispatch exactly loadout poll 2");
+
+    now += 16ms;
+    const int queriesBeforeComplete = queryCount;
+    runtime.pump();
+    expect(pollCount == 3 && restoreCount == 1,
+        "third 16ms tick must complete loadout restore poll");
+
+    runtime.pump();
+    expect(!model.tattooLoadoutActorPending() && !model.error() &&
+            model.tattooLoadoutResult() && queryCount == queriesBeforeComplete + 1,
+        "completed latent loadout restore must publish result and release in-flight for refresh");
+
+    for (int i = 0; i < 4; ++i) {
+        runtime.pump();
+    }
+    expect(favoriteCount == 1,
+        "queued favorite must run after post-restore area refreshes complete");
+}
+
+void latentPollTimeoutsAfterThirtyPacedFramesReleaseInFlightAndReportFailure() {
+    // 1. CatalogPreviewCommit timeout
+    {
+        NativeCatalogBrowserModel catalog([] { return stui::repository::TattooCatalogSnapshot{}; });
+        NativeSlotWorkflowModel model(catalog);
+        int begins{}, commits{}, pollCount{};
+        bool hasLatent = false;
+        std::vector<stui::core::CatalogPreviewCommitRequest> commitRequests;
+        auto now = std::chrono::steady_clock::time_point{};
+        NativeSlotWorkflowRuntime runtime(
+            model,
+            []() -> ActorTargetResult { return ActorTarget{}; },
+            [](std::uint32_t actor, TattooArea area) {
+                auto slots = bodySlots();
+                slots.actorFormId = actor;
+                slots.area = area;
+                return stui::core::TattooSlotsResult(std::move(slots));
+            },
+            [](const ApplyTattooRequest&) -> stui::core::ApplyTattooResult {
+                return std::unexpected(stui::core::ServiceError{
+                    ServiceErrorCode::applyFailed, "unused"});
+            },
+            [](const RemoveTattooRequest&) -> stui::core::RemoveTattooResult {
+                return std::unexpected(stui::core::ServiceError{
+                    ServiceErrorCode::removeFailed, "unused"});
+            },
+            [](const UpdateTattooAppearanceRequest&) -> UpdateTattooAppearanceResult {
+                return std::unexpected(stui::core::ServiceError{
+                    ServiceErrorCode::updateFailed, "unused"});
+            },
+            [](const SetTattooLockedRequest&) -> stui::core::SetTattooLockedResult {
+                return std::unexpected(stui::core::ServiceError{
+                    ServiceErrorCode::lockFailed, "unused"});
+            },
+            [](NativeSlotTask task) { task(); },
+            [&now] { return now; },
+            {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
+            [&begins](const stui::core::CatalogPreviewBeginRequest&)
+                -> stui::core::CatalogPreviewBeginResult {
+                return stui::core::CatalogPreviewBeginSuccess{static_cast<std::uint64_t>(++begins)};
+            },
+            [](const stui::core::CatalogPreviewPaintRequest&)
+                -> stui::core::CatalogPreviewPaintResult {
+                return stui::core::CatalogPreviewPaintSuccess{};
+            },
+            [](const stui::core::CatalogPreviewRestoreRequest&)
+                -> stui::core::CatalogPreviewRestoreResult {
+                return stui::core::CatalogPreviewRestoreSuccess{};
+            },
+            [&commits, &hasLatent, &commitRequests](
+                const stui::core::CatalogPreviewCommitRequest& request)
+                -> stui::core::CatalogPreviewCommitResult {
+                ++commits;
+                commitRequests.push_back(request);
+                hasLatent = (commits == 1);
+                return stui::core::ApplyTattooSuccess{
+                    request.apply.actorFormId,
+                    request.apply.area,
+                    request.apply.slot,
+                    request.apply.section,
+                    request.apply.name,
+                };
+            });
+        runtime.setApplyLatentHooks(
+            [&hasLatent] { return hasLatent; },
+            [&pollCount]() -> std::optional<stui::core::ApplyTattooResult> {
+                ++pollCount;
+                return std::nullopt;
+            });
+
+        model.start();
+        runtime.pump();
+        expect(model.selectSlot(0), "slot should open for preview timeout test");
+        runtime.pump();
+        TattooDefinition mark;
+        mark.section = "Pack";
+        mark.name = "Mark";
+        mark.area = "Body";
+        mark.texturePath = "mark.dds";
+        runtime.selectCatalogPreview(mark);
+        runtime.pump();
+        expect(runtime.saveCatalogPreview(), "Save should queue for timeout test");
+        runtime.pump();
+        expect(pollCount == 0, "initial commit must not poll synchronously");
+        for (int frame = 1; frame < 30; ++frame) {
+            now += 16ms;
+            runtime.pump();
+            expect(pollCount == frame && !runtime.catalogPreviewError(),
+                "preview commit must stay pending before attempt 30");
+        }
+        now += 16ms;
+        runtime.pump();
+        expect(pollCount == 30 && runtime.catalogPreviewActive() &&
+                runtime.catalogPreviewError() &&
+                runtime.catalogPreviewError()->code == ServiceErrorCode::applyFailed,
+            "preview commit must report applyFailed on 30th paced poll");
+        runtime.retryCatalogPreview();
+        runtime.pump();
+        expect(commits == 2 && commitRequests.size() == 2 &&
+                commitRequests[1].apply.mode == stui::core::ApplyTattooMode::synchronizeOnly &&
+                !runtime.catalogPreviewActive() && !runtime.catalogPreviewError(),
+            "preview commit timeout must release in-flight and preserve synchronizeOnly retry");
+    }
+
+    // 2. Slot Apply timeout
+    {
+        NativeCatalogBrowserModel catalog([] { return stui::repository::TattooCatalogSnapshot{}; });
+        NativeSlotWorkflowModel model(catalog);
+        int queryCount{}, applyCount{}, pollCount{};
+        bool hasLatent = false;
+        auto now = std::chrono::steady_clock::time_point{};
+        NativeSlotWorkflowRuntime runtime(
+            model,
+            []() -> ActorTargetResult { return ActorTarget{}; },
+            [&queryCount](std::uint32_t actor, TattooArea area) {
+                ++queryCount;
+                auto slots = bodySlots();
+                slots.actorFormId = actor;
+                slots.area = area;
+                return stui::core::TattooSlotsResult(std::move(slots));
+            },
+            [&applyCount, &hasLatent](const ApplyTattooRequest& request)
+                -> stui::core::ApplyTattooResult {
+                ++applyCount;
+                hasLatent = (applyCount == 1);
+                return ApplyTattooSuccess{
+                    .actorFormId = request.actorFormId,
+                    .area = request.area,
+                    .slot = request.slot,
+                    .section = request.section,
+                    .name = request.name,
+                };
+            },
+            [](const RemoveTattooRequest&) -> stui::core::RemoveTattooResult {
+                return std::unexpected(stui::core::ServiceError{
+                    ServiceErrorCode::removeFailed, "unused"});
+            },
+            [](const UpdateTattooAppearanceRequest&) -> UpdateTattooAppearanceResult {
+                return std::unexpected(stui::core::ServiceError{
+                    ServiceErrorCode::updateFailed, "unused"});
+            },
+            [](const SetTattooLockedRequest&) -> stui::core::SetTattooLockedResult {
+                return std::unexpected(stui::core::ServiceError{
+                    ServiceErrorCode::lockFailed, "unused"});
+            },
+            [](NativeSlotTask task) { task(); },
+            [&now] { return now; });
+        runtime.setApplyLatentHooks(
+            [&hasLatent] { return hasLatent; },
+            [&pollCount]() -> std::optional<stui::core::ApplyTattooResult> {
+                ++pollCount;
+                return std::nullopt;
+            });
+
+        model.start();
+        runtime.pump();
+        expect(model.selectSlot(1), "slot should open for apply timeout test");
+        model.selectTattoo(tattoo());
+        expect(model.confirmApply(), "Apply should queue for timeout test");
+        runtime.pump();
+        expect(pollCount == 0, "initial apply must not poll synchronously");
+        for (int frame = 1; frame < 30; ++frame) {
+            now += 16ms;
+            runtime.pump();
+            expect(pollCount == frame && !model.error() &&
+                    model.screen() == SlotWorkflowScreen::applying,
+                "apply must stay pending before attempt 30");
+        }
+        now += 16ms;
+        runtime.pump();
+        expect(pollCount == 30 && model.screen() == SlotWorkflowScreen::preview &&
+                model.error() && model.error()->code == ServiceErrorCode::applyFailed &&
+                model.error()->mutationSideEffect ==
+                    stui::core::MutationSideEffect::mayHaveOccurred,
+            "apply must report applyFailed with mayHaveOccurred on 30th paced poll");
+        expect(model.confirmApply(), "timed-out apply must remain retryable");
+        runtime.pump();
+        expect(applyCount == 2 && model.screen() == SlotWorkflowScreen::currentSlots &&
+                !model.error(),
+            "apply timeout must release in-flight guard for subsequent retry");
+    }
+
+    // 3. LoadoutRestore timeout
+    {
+        NativeCatalogBrowserModel catalog([] { return stui::repository::TattooCatalogSnapshot{}; });
+        NativeSlotWorkflowModel model(catalog);
+        stui::core::TattooLoadout saved{.name = "Crimson Set"};
+        int favoriteCount{}, pollCount{};
+        bool hasLatent = false;
+        auto now = std::chrono::steady_clock::time_point{};
+        NativeSlotWorkflowRuntime runtime(
+            model,
+            []() -> ActorTargetResult { return ActorTarget{}; },
+            [](std::uint32_t actor, TattooArea area) {
+                auto slots = bodySlots();
+                slots.actorFormId = actor;
+                slots.area = area;
+                return stui::core::TattooSlotsResult(std::move(slots));
+            },
+            [](const ApplyTattooRequest&) -> stui::core::ApplyTattooResult {
+                return std::unexpected(stui::core::ServiceError{
+                    ServiceErrorCode::applyFailed, "unused"});
+            },
+            [](const RemoveTattooRequest&) -> stui::core::RemoveTattooResult {
+                return std::unexpected(stui::core::ServiceError{
+                    ServiceErrorCode::removeFailed, "unused"});
+            },
+            [](const UpdateTattooAppearanceRequest&) -> UpdateTattooAppearanceResult {
+                return std::unexpected(stui::core::ServiceError{
+                    ServiceErrorCode::updateFailed, "unused"});
+            },
+            [](const SetTattooLockedRequest&) -> stui::core::SetTattooLockedResult {
+                return std::unexpected(stui::core::ServiceError{
+                    ServiceErrorCode::lockFailed, "unused"});
+            },
+            [](NativeSlotTask task) { task(); },
+            [&now] { return now; },
+            [&favoriteCount](const stui::repository::FavoriteIdentity&, bool)
+                -> stui::runtime::FavoriteResult {
+                ++favoriteCount;
+                return stui::runtime::FavoriteList{};
+            },
+            {}, {}, {},
+            [&saved](const stui::native::TattooLoadoutStoreTicket&)
+                -> stui::runtime::TattooLoadoutResult {
+                return stui::core::TattooLoadoutList{saved};
+            },
+            {},
+            [](const stui::core::PreviewTattooLoadoutRequest& request)
+                -> stui::core::PreviewTattooLoadoutResult {
+                return stui::core::TattooLoadoutPreviewValue{
+                    .actorFormId = request.actorFormId,
+                    .plan = {.actorFormId = request.actorFormId},
+                };
+            },
+            [&hasLatent](const stui::core::RestoreTattooLoadoutRequest& request)
+                -> stui::core::RestoreTattooLoadoutResult {
+                hasLatent = true;
+                return stui::core::TattooLoadoutRestoreResultValue{
+                    .actorFormId = request.actorFormId,
+                };
+            });
+        runtime.setLoadoutLatentHooks(
+            [&hasLatent] { return hasLatent; },
+            [&pollCount]() -> std::optional<stui::core::RestoreTattooLoadoutResult> {
+                ++pollCount;
+                return std::nullopt;
+            });
+
+        model.initializeTattooLoadouts();
+        runtime.pump();
+        runtime.pump();
+        model.selectTattooLoadout(0);
+        expect(model.requestTattooLoadoutPreview(), "preview should succeed for timeout test");
+        runtime.pump();
+        runtime.pump();
+        expect(model.confirmTattooLoadoutRestore(), "restore should queue for timeout test");
+        runtime.pump();
+        expect(pollCount == 0, "initial loadout restore must not poll synchronously");
+        for (int frame = 1; frame < 30; ++frame) {
+            now += 16ms;
+            runtime.pump();
+            expect(pollCount == frame && model.tattooLoadoutActorPending(),
+                "loadout restore must stay pending before attempt 30");
+        }
+        now += 16ms;
+        runtime.pump();
+        expect(pollCount == 30, "loadout restore must timeout on 30th paced poll");
+        expect(model.requestFavorite(tattoo(), true), "post-timeout op should queue");
+        runtime.pump();
+        expect(!model.tattooLoadoutActorPending() && model.error() &&
+                model.error()->code == ServiceErrorCode::applyFailed &&
+                model.error()->mutationSideEffect ==
+                    stui::core::MutationSideEffect::mayHaveOccurred &&
+                favoriteCount == 1,
+            "loadout restore timeout must publish failure and release in-flight guard");
+    }
+}
+
+void invalidateCatalogPreviewClearsPendingLatentPollAndReleasesInFlight() {
+    NativeCatalogBrowserModel catalog([] { return stui::repository::TattooCatalogSnapshot{}; });
+    NativeSlotWorkflowModel model(catalog);
+    int queryCount{}, begins{}, pollCount{};
+    bool hasLatent = false;
+    auto now = std::chrono::steady_clock::time_point{};
+    NativeSlotWorkflowRuntime runtime(
+        model,
+        []() -> ActorTargetResult { return ActorTarget{}; },
+        [&queryCount](std::uint32_t actor, TattooArea area) {
+            ++queryCount;
+            auto slots = bodySlots();
+            slots.actorFormId = actor;
+            slots.area = area;
+            return stui::core::TattooSlotsResult(std::move(slots));
+        },
+        [](const ApplyTattooRequest&) -> stui::core::ApplyTattooResult {
+            return std::unexpected(stui::core::ServiceError{
+                ServiceErrorCode::applyFailed, "unused"});
+        },
+        [](const RemoveTattooRequest&) -> stui::core::RemoveTattooResult {
+            return std::unexpected(stui::core::ServiceError{
+                ServiceErrorCode::removeFailed, "unused"});
+        },
+        [](const UpdateTattooAppearanceRequest&) -> UpdateTattooAppearanceResult {
+            return std::unexpected(stui::core::ServiceError{
+                ServiceErrorCode::updateFailed, "unused"});
+        },
+        [](const SetTattooLockedRequest&) -> stui::core::SetTattooLockedResult {
+            return std::unexpected(stui::core::ServiceError{
+                ServiceErrorCode::lockFailed, "unused"});
+        },
+        [](NativeSlotTask task) { task(); },
+        [&now] { return now; },
+        {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
+        [&begins](const stui::core::CatalogPreviewBeginRequest&)
+            -> stui::core::CatalogPreviewBeginResult {
+            return stui::core::CatalogPreviewBeginSuccess{static_cast<std::uint64_t>(++begins)};
+        },
+        [](const stui::core::CatalogPreviewPaintRequest&)
+            -> stui::core::CatalogPreviewPaintResult {
+            return stui::core::CatalogPreviewPaintSuccess{};
+        },
+        [](const stui::core::CatalogPreviewRestoreRequest&)
+            -> stui::core::CatalogPreviewRestoreResult {
+            return stui::core::CatalogPreviewRestoreSuccess{};
+        },
+        [&hasLatent](const stui::core::CatalogPreviewCommitRequest& request)
+            -> stui::core::CatalogPreviewCommitResult {
+            hasLatent = true;
+            return stui::core::ApplyTattooSuccess{
+                request.apply.actorFormId,
+                request.apply.area,
+                request.apply.slot,
+                request.apply.section,
+                request.apply.name,
+            };
+        });
+    runtime.setApplyLatentHooks(
+        [&hasLatent] { return hasLatent; },
+        [&pollCount]() -> std::optional<stui::core::ApplyTattooResult> {
+            ++pollCount;
+            return std::nullopt;
+        });
+
+    model.start();
+    runtime.pump();
+    expect(model.selectSlot(0), "slot should open for invalidation test");
+    runtime.pump();
+    TattooDefinition mark;
+    mark.section = "Pack";
+    mark.name = "Mark";
+    mark.area = "Body";
+    mark.texturePath = "mark.dds";
+    runtime.selectCatalogPreview(mark);
+    runtime.pump();
+    expect(runtime.saveCatalogPreview(), "Save should queue before invalidation");
+    runtime.pump();
+    expect(pollCount == 0, "initial commit must park latent poll before invalidation");
+
+    const int queriesBeforeInvalidate = queryCount;
+    runtime.invalidateCatalogPreview();
+    model.refreshSelectedArea();
+    now += 16ms;
+    runtime.pump();
+    expect(pollCount == 0 && queryCount == queriesBeforeInvalidate + 1,
+        "invalidateCatalogPreview must clear pending preview poll and release in-flight guard");
+}
+
 template <class Test>
 int run(std::string_view name, Test&& test) {
     try {
@@ -1510,5 +2244,15 @@ int main() {
         missingAppearancePresetOperationCompletesAsRetryableError);
     failures += run("loadout store and preview publish through mailboxes",
         loadoutStoreAndPreviewPublishThroughMailboxes);
+    failures += run("catalog preview commit latent poll paces one per frame and succeeds on third poll",
+        catalogPreviewCommitLatentPollPacesOnePerFrameAndSucceedsOnThirdPoll);
+    failures += run("apply latent poll paces one per frame and succeeds on third poll",
+        applyLatentPollPacesOnePerFrameAndSucceedsOnThirdPoll);
+    failures += run("loadout restore latent poll paces one per frame and succeeds on third poll",
+        loadoutRestoreLatentPollPacesOnePerFrameAndSucceedsOnThirdPoll);
+    failures += run("latent poll timeouts after 30 paced frames release in-flight and report failure",
+        latentPollTimeoutsAfterThirtyPacedFramesReleaseInFlightAndReportFailure);
+    failures += run("invalidateCatalogPreview clears pending latent poll and releases in-flight",
+        invalidateCatalogPreviewClearsPendingLatentPollAndReleasesInFlight);
     return failures == 0 ? 0 : 1;
 }
