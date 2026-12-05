@@ -2072,15 +2072,16 @@ void latentPollTimeoutsAfterThirtyPacedFramesReleaseInFlightAndReportFailure() {
         expect(model.confirmTattooLoadoutRestore(), "restore should queue for timeout test");
         runtime.pump();
         expect(pollCount == 0, "initial loadout restore must not poll synchronously");
-        for (int frame = 1; frame < 30; ++frame) {
+        for (int frame = 1; frame < NativeSlotWorkflowRuntime::kLoadoutLatentPollMaxAttempts; ++frame) {
             now += 16ms;
             runtime.pump();
             expect(pollCount == frame && model.tattooLoadoutActorPending(),
-                "loadout restore must stay pending before attempt 30");
+                "loadout restore must stay pending before loadout safety cap");
         }
         now += 16ms;
         runtime.pump();
-        expect(pollCount == 30, "loadout restore must timeout on 30th paced poll");
+        expect(pollCount == NativeSlotWorkflowRuntime::kLoadoutLatentPollMaxAttempts,
+            "loadout restore must timeout on loadout safety cap");
         expect(model.requestFavorite(tattoo(), true), "post-timeout op should queue");
         runtime.pump();
         expect(!model.tattooLoadoutActorPending() && model.error() &&
@@ -2090,6 +2091,97 @@ void latentPollTimeoutsAfterThirtyPacedFramesReleaseInFlightAndReportFailure() {
                 favoriteCount == 1,
             "loadout restore timeout must publish failure and release in-flight guard");
     }
+}
+
+void multiTattooLoadoutRestoreExceedingThirtyPollsSucceedsWithoutCutoff() {
+    NativeCatalogBrowserModel catalog([] { return stui::repository::TattooCatalogSnapshot{}; });
+    NativeSlotWorkflowModel model(catalog);
+    stui::core::TattooLoadout saved{.name = "Large Set"};
+    int pollCount{};
+    bool hasLatent = false;
+    auto now = std::chrono::steady_clock::time_point{};
+    NativeSlotWorkflowRuntime runtime(
+        model,
+        []() -> ActorTargetResult { return ActorTarget{}; },
+        [](std::uint32_t actor, TattooArea area) {
+            auto slots = bodySlots();
+            slots.actorFormId = actor;
+            slots.area = area;
+            return stui::core::TattooSlotsResult(std::move(slots));
+        },
+        [](const ApplyTattooRequest&) -> stui::core::ApplyTattooResult {
+            return std::unexpected(stui::core::ServiceError{
+                ServiceErrorCode::applyFailed, "unused"});
+        },
+        [](const RemoveTattooRequest&) -> stui::core::RemoveTattooResult {
+            return std::unexpected(stui::core::ServiceError{
+                ServiceErrorCode::removeFailed, "unused"});
+        },
+        [](const UpdateTattooAppearanceRequest&) -> UpdateTattooAppearanceResult {
+            return std::unexpected(stui::core::ServiceError{
+                ServiceErrorCode::updateFailed, "unused"});
+        },
+        [](const SetTattooLockedRequest&) -> stui::core::SetTattooLockedResult {
+            return std::unexpected(stui::core::ServiceError{
+                ServiceErrorCode::lockFailed, "unused"});
+        },
+        [](NativeSlotTask task) { task(); },
+        [&now] { return now; },
+        {}, {}, {}, {},
+        [&saved](const stui::native::TattooLoadoutStoreTicket&)
+            -> stui::runtime::TattooLoadoutResult {
+            return stui::core::TattooLoadoutList{saved};
+        },
+        {},
+        [](const stui::core::PreviewTattooLoadoutRequest& request)
+            -> stui::core::PreviewTattooLoadoutResult {
+            return stui::core::TattooLoadoutPreviewValue{
+                .actorFormId = request.actorFormId,
+                .plan = {.actorFormId = request.actorFormId},
+            };
+        },
+        [&hasLatent](const stui::core::RestoreTattooLoadoutRequest& request)
+            -> stui::core::RestoreTattooLoadoutResult {
+            hasLatent = true;
+            return stui::core::TattooLoadoutRestoreResultValue{
+                .actorFormId = request.actorFormId,
+            };
+        });
+    constexpr int kMultiTattooPolls = 45;
+    runtime.setLoadoutLatentHooks(
+        [&hasLatent] { return hasLatent; },
+        [&pollCount, &hasLatent]() -> std::optional<stui::core::RestoreTattooLoadoutResult> {
+            ++pollCount;
+            if (pollCount < kMultiTattooPolls) return std::nullopt;
+            hasLatent = false;
+            return stui::core::TattooLoadoutRestoreResultValue{
+                .actorFormId = 0x14,
+            };
+        });
+
+    model.initializeTattooLoadouts();
+    runtime.pump();
+    runtime.pump();
+    model.selectTattooLoadout(0);
+    expect(model.requestTattooLoadoutPreview(), "preview should succeed for multi-tattoo test");
+    runtime.pump();
+    runtime.pump();
+    expect(model.confirmTattooLoadoutRestore(), "restore should queue for multi-tattoo test");
+    runtime.pump();
+    expect(pollCount == 0, "initial multi-tattoo restore must not poll synchronously");
+    for (int frame = 1; frame < kMultiTattooPolls; ++frame) {
+        now += 16ms;
+        runtime.pump();
+        expect(pollCount == frame && model.tattooLoadoutActorPending(),
+            "multi-tattoo loadout restore must keep polling past 30 total frames");
+    }
+    now += 16ms;
+    runtime.pump();
+    expect(pollCount == kMultiTattooPolls, "multi-tattoo restore must finish on poll 45");
+    runtime.pump();
+    expect(!model.tattooLoadoutActorPending() && !model.error() &&
+            model.tattooLoadoutResult(),
+        "multi-tattoo loadout restore must succeed cleanly past 30 total polls");
 }
 
 void invalidateCatalogPreviewClearsPendingLatentPollAndReleasesInFlight() {
@@ -2252,6 +2344,8 @@ int main() {
         loadoutRestoreLatentPollPacesOnePerFrameAndSucceedsOnThirdPoll);
     failures += run("latent poll timeouts after 30 paced frames release in-flight and report failure",
         latentPollTimeoutsAfterThirtyPacedFramesReleaseInFlightAndReportFailure);
+    failures += run("multi-tattoo loadout restore exceeding 30 polls succeeds without cutoff",
+        multiTattooLoadoutRestoreExceedingThirtyPollsSucceedsWithoutCutoff);
     failures += run("invalidateCatalogPreview clears pending latent poll and releases in-flight",
         invalidateCatalogPreviewClearsPendingLatentPollAndReleasesInFlight);
     return failures == 0 ? 0 : 1;

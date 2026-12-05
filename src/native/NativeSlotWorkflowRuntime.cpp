@@ -302,7 +302,7 @@ void NativeSlotWorkflowRuntime::pump() {
         return;
     }
     if (auto apply = m_model.takeApplyRequest()) {
-        m_lastLatentPollAt = now;
+        recordLatentPollTimestamp(now);
         scheduleApply(std::move(*apply));
         return;
     }
@@ -337,7 +337,7 @@ void NativeSlotWorkflowRuntime::pump() {
     if (auto loadoutActor = m_model.takeTattooLoadoutActorRequest()) {
         if (loadoutActor->operation == TattooLoadoutActorOperation::restore ||
             loadoutActor->operation == TattooLoadoutActorOperation::retrySynchronization) {
-            m_lastLatentPollAt = now;
+            recordLatentPollTimestamp(now);
         }
         scheduleTattooLoadoutActor(std::move(*loadoutActor));
         return;
@@ -349,7 +349,7 @@ void NativeSlotWorkflowRuntime::pump() {
             return;
         }
         if (auto commit = m_catalogPreviewModel.takeCommit()) {
-            m_lastLatentPollAt = now;
+            recordLatentPollTimestamp(now);
             scheduleCatalogPreviewCommit(std::move(*commit));
             return;
         }
@@ -366,6 +366,12 @@ void NativeSlotWorkflowRuntime::pump() {
     }
 
     m_inFlight.store(false);
+}
+
+void NativeSlotWorkflowRuntime::recordLatentPollTimestamp(
+    std::chrono::steady_clock::time_point now) {
+    const std::scoped_lock lock(m_pendingLatentPollMutex);
+    m_lastLatentPollAt = now;
 }
 
 bool NativeSlotWorkflowRuntime::dispatchPendingLatentPoll(
@@ -388,13 +394,13 @@ bool NativeSlotWorkflowRuntime::dispatchPendingLatentPoll(
         } else {
             ready = std::move(m_pendingLatentPoll);
             m_pendingLatentPoll.reset();
+            m_lastLatentPollAt = now;
         }
     }
     if (staleCatalogPreview) {
         m_inFlight.store(false);
         return false;
     }
-    m_lastLatentPollAt = now;
     std::visit(
         [this](auto&& pending) {
             using T = std::decay_t<decltype(pending)>;
@@ -1255,7 +1261,7 @@ void NativeSlotWorkflowRuntime::scheduleTattooLoadoutLatentPoll(
             });
         }
         if (!polled) {
-            if (attempt + 1 >= kLatentPollMaxAttempts) {
+            if (attempt + 1 >= kLoadoutLatentPollMaxAttempts) {
                 const std::scoped_lock lock(m_tattooLoadoutCompletionMutex);
                 m_tattooLoadoutRestoreCompletions.emplace_back(
                     ticket.targetGeneration,

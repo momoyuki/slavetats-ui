@@ -66,6 +66,9 @@ public:
     static constexpr auto kLatentPollMinInterval = std::chrono::milliseconds(16);
     // Matches SlaveTatsRuntime::latentAddMaxAttempts.
     static constexpr int kLatentPollMaxAttempts = 30;
+    // Multi-tattoo loadout restores reset per-tattoo attempts inside SlaveTatsRuntime;
+    // keep a generous runtime safety bound across all slots.
+    static constexpr int kLoadoutLatentPollMaxAttempts = kLatentPollMaxAttempts * 32;
 
     NativeSlotWorkflowRuntime(
         NativeSlotWorkflowModel& model,
@@ -163,6 +166,7 @@ private:
         PendingApplyPoll,
         PendingTattooLoadoutPoll>;
 
+    void recordLatentPollTimestamp(std::chrono::steady_clock::time_point now);
     bool dispatchPendingLatentPoll(std::chrono::steady_clock::time_point now);
     void scheduleApplyLatentPoll(SlotApplyTicket ticket, int attempt);
     void scheduleCatalogPreviewCommitLatentPoll(
@@ -227,7 +231,7 @@ private:
     std::atomic<std::uint64_t> m_catalogPreviewEpoch{0};
     std::mutex m_pendingLatentPollMutex;
     std::optional<PendingLatentPoll> m_pendingLatentPoll;
-    // Accessed only on the pump() thread.
+    // Guarded by m_pendingLatentPollMutex.
     std::optional<std::chrono::steady_clock::time_point> m_lastLatentPollAt;
     std::mutex m_favoriteCompletionMutex;
     std::vector<std::pair<std::uint64_t, runtime::FavoriteResult>> m_favoriteCompletions;
