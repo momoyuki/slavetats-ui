@@ -157,6 +157,26 @@ bool NativeSlotWorkflowRuntime::closeCatalogPreview(bool closeMenu) {
         return true;
     }
     if (!m_catalogPreviewModel.open()) return false;
+    const bool abandonFailedRestore =
+        m_catalogPreviewModel.closing() && m_catalogPreviewModel.failed() &&
+        !m_catalogPreviewModel.inFlight();
+    const bool abandonFailedSyncClose =
+        m_catalogPreviewCloseRequested && m_catalogPreviewModel.written() &&
+        m_catalogPreviewModel.failed() && !m_catalogPreviewModel.inFlight();
+    if (abandonFailedRestore || abandonFailedSyncClose) {
+        abandonCatalogPreviewState();
+        m_model.finishCatalogPreviewClose(false);
+        if (!closeMenu) m_model.refreshSelectedArea();
+        if (m_catalogPreviewInvalidate) {
+            auto invalidate = m_catalogPreviewInvalidate;
+            try {
+                m_scheduler([invalidate = std::move(invalidate)] {
+                    try { invalidate(); } catch (...) {}
+                });
+            } catch (...) {}
+        }
+        return false;
+    }
     m_catalogPreviewCloseRequested = true;
     m_catalogPreviewCloseMenu = m_catalogPreviewCloseMenu || closeMenu;
     m_catalogPreviewModel.close();
@@ -169,7 +189,7 @@ void NativeSlotWorkflowRuntime::retryCatalogPreview() {
     m_catalogPreviewModel.retry();
 }
 
-void NativeSlotWorkflowRuntime::invalidateCatalogPreview() noexcept {
+void NativeSlotWorkflowRuntime::abandonCatalogPreviewState() noexcept {
     bool clearedPendingPreviewPoll = false;
     {
         const std::scoped_lock lock(m_pendingLatentPollMutex);
@@ -184,7 +204,7 @@ void NativeSlotWorkflowRuntime::invalidateCatalogPreview() noexcept {
     if (clearedPendingPreviewPoll) {
         m_inFlight.store(false);
     }
-    m_catalogPreviewModel = CatalogPreviewModel{};
+    m_catalogPreviewModel.abandon();
     m_catalogPreviewAttempt.reset();
     m_catalogPreviewSession.reset();
     m_catalogPreviewError.reset();
@@ -193,7 +213,16 @@ void NativeSlotWorkflowRuntime::invalidateCatalogPreview() noexcept {
     m_catalogPreviewCancelBegin = false;
     m_catalogPreviewCloseRequested = false;
     m_catalogPreviewCloseMenu = false;
+}
+
+void NativeSlotWorkflowRuntime::invalidateCatalogPreview() noexcept {
+    abandonCatalogPreviewState();
     m_model.setCatalogPreviewActive(false);
+}
+
+void NativeSlotWorkflowRuntime::setCatalogPreviewInvalidateHook(
+    std::function<void()> hook) noexcept {
+    m_catalogPreviewInvalidate = std::move(hook);
 }
 
 void NativeSlotWorkflowRuntime::setApplyLatentHooks(
@@ -493,7 +522,12 @@ void NativeSlotWorkflowRuntime::scheduleCatalogPreviewPaint(CatalogPreviewPaint 
         m_catalogPreviewModel.completePaint(paint, success);
         if (!success) m_catalogPreviewError = error;
         else m_catalogPreviewError.reset();
-        if (success && closing && !m_catalogPreviewModel.open()) {
+        if (!success && closing && error.code == core::ServiceErrorCode::previewConflict) {
+            const bool closeMenu = m_catalogPreviewCloseMenu;
+            abandonCatalogPreviewState();
+            m_model.finishCatalogPreviewClose(closeMenu);
+            if (!closeMenu) m_model.refreshSelectedArea();
+        } else if (success && closing && !m_catalogPreviewModel.open()) {
             m_catalogPreviewSession.reset();
             m_catalogPreviewAttempt.reset();
             m_catalogPreviewPinnedIdentity.reset();

@@ -156,6 +156,26 @@ void CatalogPreviewModel::close() {
     m_pending = true;
 }
 
+void CatalogPreviewModel::abandon() noexcept {
+    m_open = false;
+    m_closing = false;
+    m_dirty = false;
+    m_pending = false;
+    m_failed = false;
+    m_written = false;
+    m_commitFailed = false;
+    m_inFlight.reset();
+    m_commitInFlight.reset();
+    m_saveIntent.reset();
+    m_selected.reset();
+    m_desired.reset();
+    m_ink.reset();
+    m_glow.reset();
+    m_glossy.reset();
+    ++m_revision;
+    m_acknowledged = 0;
+}
+
 void CatalogPreviewModel::retry() {
     if (m_open && m_commitFailed) {
         m_commitFailed = false;

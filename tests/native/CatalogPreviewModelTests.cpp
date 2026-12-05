@@ -76,6 +76,24 @@ int main() {
   check(!m.saveCandidate(),"stale B paint cannot acknowledge latest A selection");
   paint=m.takePaint();check(paint&&paint->candidate->name=="A","latest selection repaints A");
   m.completePaint(*paint,true);check(m.saveCandidate()->name=="A","only latest paint enables Save");
+  m.close();paint=m.takePaint();check(paint&&!paint->candidate&&m.inFlight(),"close restore in flight");
+  m.completePaint(*paint,false);
+  check(m.open()&&m.closing()&&m.failed()&&!m.inFlight()&&m.restorePending(),
+    "failed close restore stays open, closing, failed, and not in-flight");
+  m.abandon();
+  check(!m.open()&&!m.closing()&&!m.failed()&&!m.inFlight()&&!m.restorePending()&&!m.written(),
+    "abandon clears failed close preview state cleanly");
+  check(m.begin({0x14,7,stui::core::TattooArea::body,2},true),
+    "fresh session can begin immediately after abandon");
+  m.select(a);paint=m.takePaint();m.completePaint(*paint,true);
+  check(m.requestSave(),"save requested");
+  auto commit=m.takeCommit();check(commit&&!commit->synchronizeOnly&&m.inFlight(),"commit in flight");
+  m.completeCommit(*commit,false,true);
+  check(m.open()&&m.written()&&m.failed()&&!m.inFlight()&&!m.restorePending(),
+    "failed sync after write marks written and failed without restorePending");
+  m.abandon();
+  check(!m.open()&&!m.written()&&!m.failed()&&!m.inFlight(),
+    "abandon clears written failed-sync state cleanly");
   std::cout<<"PASS catalog click selection and rollback model\n";
  }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

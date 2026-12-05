@@ -195,7 +195,11 @@ native::NativeSlotWorkflowRuntime g_nativeSlotWorkflowRuntime(
         return result;
     },
     [](const core::CatalogPreviewRestoreRequest& request) {
-        return g_applicationRuntime.service().restoreCatalogPreview(request);
+        auto result = g_applicationRuntime.service().restoreCatalogPreview(request);
+        if (!result) {
+            logger::warn("SlaveTatsUI: catalog preview restore failed: {}", result.error().message);
+        }
+        return result;
     },
     [](const core::CatalogPreviewCommitRequest& request) {
         return g_applicationRuntime.service().commitCatalogPreview(request);
@@ -204,6 +208,8 @@ native::NativeSlotWorkflowRuntime g_nativeSlotWorkflowRuntime(
 namespace {
 struct LatentApplyHookInstaller {
     LatentApplyHookInstaller() {
+        g_nativeSlotWorkflowRuntime.setCatalogPreviewInvalidateHook(
+            [] { g_applicationRuntime.runtime().invalidateCatalogPreview(); });
         g_nativeSlotWorkflowRuntime.setApplyLatentHooks(
             [] { return g_applicationRuntime.runtime().hasLatentApply(); },
             [] { return g_applicationRuntime.runtime().pollLatentApply(); });

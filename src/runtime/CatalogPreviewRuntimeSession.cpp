@@ -116,8 +116,11 @@ core::CatalogPreviewRestoreResult CatalogPreviewRuntimeSession::restore(
     }
     if (m_visual->restorePending()) {
         auto slot=validateSlot(request.context);
-        if (!slot || *slot!=*m_originalSlot) return std::unexpected(previewError(
-            core::ServiceErrorCode::previewConflict,"The selected slot changed during preview"));
+        if (!slot || *slot!=*m_originalSlot) {
+            invalidate();
+            return std::unexpected(previewError(
+                core::ServiceErrorCode::previewConflict,"The selected slot changed during preview"));
+        }
     }
     if (!m_visual->restore(visualContext(request.context))) {
         return std::unexpected(previewError(core::ServiceErrorCode::previewFailed,

@@ -374,6 +374,29 @@ void hotkeyCloseCanBeDeferredUntilTheOwnerCompletesItsWork() {
     expect(!menu.isOpen() && closeRequests == 2, "completion closes directly without another close request");
 }
 
+void hotkeyCloseAbandonsWindowWhenSecondCloseReleasesDeferral() {
+    FakeMenuFrameworkPort port;
+    stui::native::NativeMenu menu;
+    expect(menu.registerMenu(port).has_value(), "expected registration");
+    int closeRequests = 0;
+    int closeNotifications = 0;
+    menu.setCloseCallback([&] { ++closeNotifications; });
+    menu.setCloseRequestCallback([&] {
+        ++closeRequests;
+        // First press defers while preview restore runs; second press abandons failed restore.
+        return closeRequests == 1;
+    });
+    expect(menu.handleFrameworkHotkey(true, true, true) && menu.isOpen(),
+        "hotkey opens blocking window");
+    expect(menu.handleFrameworkHotkey(true, true, true) && menu.isOpen(),
+        "first closing hotkey defers while preview restore is attempted");
+    expect(closeNotifications == 0, "deferred close must not fire close callback yet");
+    expect(menu.handleFrameworkHotkey(true, true, true) && !menu.isOpen(),
+        "second closing hotkey must close the window once owner abandons failed preview");
+    expect(closeRequests == 2 && closeNotifications == 1,
+        "abandoning close must fire close callback exactly once without trapping the user");
+}
+
 void unhandledCloseRequestPreservesImmediateHotkeyClose() {
     FakeMenuFrameworkPort port;
     stui::native::NativeMenu menu;
@@ -479,6 +502,8 @@ int main() {
         std::cout << "PASS throwing open guard leaves window closed\n";
         hotkeyCloseCanBeDeferredUntilTheOwnerCompletesItsWork();
         std::cout << "PASS hotkey close defers until owner completion\n";
+        hotkeyCloseAbandonsWindowWhenSecondCloseReleasesDeferral();
+        std::cout << "PASS hotkey close abandons window when second close releases deferral\n";
         unhandledCloseRequestPreservesImmediateHotkeyClose();
         std::cout << "PASS unhandled close request closes immediately\n";
         closingMenuNotifiesCameraOwnerOnce();
