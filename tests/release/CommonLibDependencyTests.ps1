@@ -7,14 +7,21 @@ $cmakePath = Join-Path $repositoryRoot 'CMakeLists.txt'
 $portDirectory = Join-Path $repositoryRoot 'ports/commonlibsse-ng'
 $portManifestPath = Join-Path $portDirectory 'vcpkg.json'
 $portfilePath = Join-Path $portDirectory 'portfile.cmake'
+$sharedPortDirectory = Join-Path $repositoryRoot 'ports/commonlib-shared'
+$sharedPortManifestPath = Join-Path $sharedPortDirectory 'vcpkg.json'
+$sharedPortfilePath = Join-Path $sharedPortDirectory 'portfile.cmake'
+$sharedPinPath = Join-Path $sharedPortDirectory 'pin.cmake'
 $vcpkgConfigurationPath = Join-Path $repositoryRoot 'vcpkg-configuration.json'
 $ciPath = Join-Path $repositoryRoot '.github/workflows/ci.yml'
 $releasePath = Join-Path $repositoryRoot '.github/workflows/release.yml'
 
 $script:failures = [System.Collections.Generic.List[string]]::new()
 $notices = Get-Content -LiteralPath (Join-Path $repositoryRoot 'THIRD_PARTY_NOTICES.md') -Raw
-if ($notices -notmatch '(?s)alandtse/CommonLibSSE-NG.*?11\.0\.0.*?GPL-3\.0-or-later') {
-    $script:failures.Add('CommonLib notice must identify the selected fork, version, and license.')
+if ($notices -notmatch '(?s)alandtse/CommonLibSSE-NG.*?17\.0\.0.*?GPL-3\.0-or-later') {
+    $script:failures.Add('CommonLib notice must identify the selected fork, version 17.0.0, and license.')
+}
+if ($notices -notmatch '(?s)libxse/commonlib-shared.*?def5f6c93db28d20307d8e55a62118fc1c4f0b6c.*?GPL-3\.0-or-later') {
+    $script:failures.Add('Third-party notices must identify commonlib-shared, its pinned commit, and license.')
 }
 
 function Get-RequiredContent {
@@ -32,6 +39,9 @@ $presets = Get-RequiredContent -Path $presetsPath
 $cmake = Get-RequiredContent -Path $cmakePath
 $portManifest = Get-RequiredContent -Path $portManifestPath
 $portfile = Get-RequiredContent -Path $portfilePath
+$sharedPortManifest = Get-RequiredContent -Path $sharedPortManifestPath
+$sharedPortfile = Get-RequiredContent -Path $sharedPortfilePath
+$sharedPin = Get-RequiredContent -Path $sharedPinPath
 $vcpkgConfiguration = Get-RequiredContent -Path $vcpkgConfigurationPath
 $ci = Get-RequiredContent -Path $ciPath
 $release = Get-RequiredContent -Path $releasePath
@@ -50,18 +60,21 @@ if ($portManifest) {
         if ($manifest.name -ne 'commonlibsse-ng') {
             $script:failures.Add("Overlay port name must be 'commonlibsse-ng'.")
         }
-        if ($manifest.'version-semver' -ne '11.0.0') {
-            $script:failures.Add("Overlay port must pin CommonLibSSE-NG 11.0.0.")
+        if ($manifest.'version-semver' -ne '17.0.0') {
+            $script:failures.Add("Overlay port must pin CommonLibSSE-NG 17.0.0.")
+        }
+        $hasCommonlibShared = @($manifest.dependencies | Where-Object {
+            ($_ -is [string] -and $_ -eq 'commonlib-shared') -or
+            ($_ -isnot [string] -and $_.name -eq 'commonlib-shared')
+        }).Count -eq 1
+        if (-not $hasCommonlibShared) {
+            $script:failures.Add("Overlay port must depend on 'commonlib-shared'.")
         }
         $requiredVersions = @{
             directxmath = '2025-04-03'
             directxtk = '2025-10-27'
-            fmt = '12.1.0'
-            'nlohmann-json' = '3.12.0'
             rapidcsv = '8.90'
-            simpleini = '4.25'
             spdlog = '1.16.0'
-            toml11 = '4.4.0'
             xbyak = '7.28'
         }
         foreach ($dependency in $requiredVersions.GetEnumerator()) {
@@ -72,9 +85,55 @@ if ($portManifest) {
                 $script:failures.Add("Overlay port must require $($dependency.Key) >= $($dependency.Value).")
             }
         }
+        $spdlogEntry = @($manifest.dependencies | Where-Object {
+            $_ -isnot [string] -and $_.name -eq 'spdlog'
+        })
+        if ($spdlogEntry.Count -ne 1 -or $spdlogEntry[0].'default-features' -ne $false -or
+            -not ($spdlogEntry[0].features -contains 'wchar')) {
+            $script:failures.Add("Overlay port must configure spdlog with default-features=false and the 'wchar' feature.")
+        }
     }
     catch {
         $script:failures.Add("Overlay port manifest is not valid JSON: $($_.Exception.Message)")
+    }
+}
+
+if ($sharedPortManifest) {
+    try {
+        $sharedManifest = $sharedPortManifest | ConvertFrom-Json
+        if ($sharedManifest.name -ne 'commonlib-shared') {
+            $script:failures.Add("Shared overlay port name must be 'commonlib-shared'.")
+        }
+        if ($sharedManifest.license -ne 'GPL-3.0-or-later') {
+            $script:failures.Add("Shared overlay port must record GPL-3.0-or-later.")
+        }
+    }
+    catch {
+        $script:failures.Add("Shared overlay port manifest is not valid JSON: $($_.Exception.Message)")
+    }
+}
+
+if ($sharedPin) {
+    if ($sharedPin -notmatch '(?m)^\s*set\(COMMONLIB_SHARED_REF\s+def5f6c93db28d20307d8e55a62118fc1c4f0b6c\)\s*$') {
+        $script:failures.Add('Shared overlay port pin.cmake must pin the expected commonlib-shared commit.')
+    }
+    if ($sharedPin -notmatch '(?m)^\s*set\(COMMONLIB_SHARED_SHA512\s+[0-9a-fA-F]{128}\)\s*$') {
+        $script:failures.Add('Shared overlay port pin.cmake must verify commonlib-shared with a full SHA-512 hash.')
+    }
+}
+
+if ($sharedPortfile) {
+    if ($sharedPortfile -notmatch '(?m)^\s*REPO\s+libxse/commonlib-shared\s*$') {
+        $script:failures.Add('Shared overlay port must fetch commonlib-shared from libxse/commonlib-shared.')
+    }
+    if ($sharedPortfile -notmatch '(?m)^\s*REF\s+"?\$\{COMMONLIB_SHARED_REF\}"?\s*$') {
+        $script:failures.Add('Shared overlay port must use COMMONLIB_SHARED_REF from pin.cmake.')
+    }
+    if ($sharedPortfile -notmatch '(?m)^\s*SHA512\s+"?\$\{COMMONLIB_SHARED_SHA512\}"?\s*$') {
+        $script:failures.Add('Shared overlay port must verify commonlib-shared with COMMONLIB_SHARED_SHA512.')
+    }
+    if ($sharedPortfile -notmatch '(?s)vcpkg_install_copyright\(.*?\$\{SOURCE_PATH\}/LICENSE.*?\$\{SOURCE_PATH\}/EXCEPTIONS') {
+        $script:failures.Add('Shared overlay port must install both LICENSE and EXCEPTIONS notices.')
     }
 }
 
@@ -82,7 +141,7 @@ if ($vcpkgConfiguration) {
     try {
         $configuration = $vcpkgConfiguration | ConvertFrom-Json
         if ($configuration.'default-registry'.baseline -ne 'ee12231b20c95013c6638d845d04c91559a1d1ff') {
-            $script:failures.Add('The Microsoft vcpkg baseline must match CommonLibSSE-NG v11.0.0.')
+            $script:failures.Add('The Microsoft vcpkg baseline must match the pinned repository baseline.')
         }
     }
     catch {
@@ -104,25 +163,19 @@ if ($portfile) {
         $script:failures.Add('Overlay port must restore the OpenVR submodule omitted by GitHub source archives.')
     }
     if ($portfile -notmatch '(?m)^\s*REF\s+60eb187801956ad277f1cae6680e3a410ee0873b\s*$') {
-        $script:failures.Add('Overlay port must pin the OpenVR commit recorded by CommonLibSSE-NG v11.0.0.')
+        $script:failures.Add('Overlay port must pin the OpenVR commit recorded by CommonLibSSE-NG v17.0.0.')
+    }
+    if ($portfile -notmatch 'file\(COPY\s+"\$\{OPENVR_SOURCE_PATH\}/"\s+DESTINATION\s+"\$\{SOURCE_PATH\}/extern/openvr"\)') {
+        $script:failures.Add('Overlay port must copy OpenVR into extern/openvr before configuring CommonLibSSE-NG.')
+    }
+    if ($portfile -notmatch '-DBUILD_TESTS=OFF') {
+        $script:failures.Add('Overlay port must disable upstream CommonLibSSE-NG tests.')
+    }
+    if ($portfile -notmatch 'vcpkg_cmake_config_fixup\(PACKAGE_NAME\s+CommonLibSSE\s+CONFIG_PATH\s+lib/cmake/CommonLibSSE\)') {
+        $script:failures.Add('Overlay port must export the CommonLibSSE CMake package configuration.')
     }
     if ($portfile -notmatch 'vcpkg_install_copyright\(FILE_LIST\s+"\$\{SOURCE_PATH\}/COPYING\.txt"\)') {
-        $script:failures.Add('Overlay port must install the GPL notice shipped as COPYING.txt in v11.0.0.')
-    }
-    if ($portfile -notmatch 'cmake/CommonLibSSE\.cmake') {
-        $script:failures.Add('Overlay port must install the add_commonlibsse_plugin helper omitted by upstream install rules.')
-    }
-    if ($portfile -notmatch 'openvr/lib/win64/openvr_api\.lib') {
-        $script:failures.Add('Overlay port must package the OpenVR import library referenced by the CommonLib target.')
-    }
-    if ($portfile -notmatch 'OPENVR_SOURCE_PATH\}/headers/') {
-        $script:failures.Add('Overlay port must expose the OpenVR headers required by CommonLib public headers.')
-    }
-    if ($portfile -notmatch 'find_dependency\(directxtk CONFIG\)') {
-        $script:failures.Add('Overlay port must make the exported CommonLib target load DirectXTK.')
-    }
-    if ($portfile -notmatch '\\\$\{_IMPORT_PREFIX\}/lib/openvr_api\.lib') {
-        $script:failures.Add('Overlay port must replace the build-tree OpenVR path with a relocatable package path.')
+        $script:failures.Add('Overlay port must install the GPL notice shipped as COPYING.txt in v17.0.0.')
     }
 }
 
