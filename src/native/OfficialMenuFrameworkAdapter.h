@@ -140,6 +140,17 @@ struct FoundationLayout {
     MenuSize size;
 };
 
+struct ConfirmationModalLayout {
+    MenuPosition center{};
+    float minWidth{};
+    float maxWidth{};
+    float maxHeight{};
+    float wrapWidth{};
+};
+
+[[nodiscard]] ConfirmationModalLayout calculateConfirmationModalLayout(
+    MenuPosition viewportPosition, MenuSize viewportSize) noexcept;
+
 [[nodiscard]] FoundationLayout calculateBrowserCameraControlFrame(
     MenuPosition viewportPosition, MenuSize viewportSize, runtime::MenuSide side) noexcept;
 [[nodiscard]] bool browserCameraFrameContains(

@@ -1969,6 +1969,25 @@ int main() {
         nullSnapshotModelHasSafeEmptyPageWithoutImGui();
         localizedPresentationPreservesRuntimeIdentifiers();
         unformattedRenderingPreservesComposedActorAndPresetText();
+        {
+            const auto desktop = stui::native::calculateConfirmationModalLayout(
+                {10.0F, 20.0F}, {1920.0F, 1080.0F});
+            expect(desktop.center.x == 970.0F && desktop.center.y == 560.0F,
+                "expected confirmation modal center to track viewport position and size");
+            expect(desktop.minWidth == 440.0F && desktop.maxWidth == 520.0F &&
+                    desktop.maxHeight == 360.0F && desktop.wrapWidth == 408.0F,
+                "expected confirmation modal bounds to stay compact and readable on desktop");
+            const auto narrow = stui::native::calculateConfirmationModalLayout(
+                {0.0F, 0.0F}, {360.0F, 240.0F});
+            expect(narrow.minWidth == 320.0F && narrow.maxWidth == 320.0F &&
+                    narrow.maxHeight == 200.0F && narrow.wrapWidth == 288.0F,
+                "expected confirmation modal bounds to clamp safely inside narrow viewports");
+            const auto invalid = stui::native::calculateConfirmationModalLayout(
+                {std::numeric_limits<float>::quiet_NaN(), 0.0F}, {-100.0F, 0.0F});
+            expect(invalid.center.x == 960.0F && invalid.center.y == 540.0F &&
+                    invalid.minWidth == 440.0F && invalid.maxHeight == 360.0F,
+                "expected confirmation modal layout to fall back safely on non-positive or NaN viewport");
+        }
         std::cout << "PASS null snapshot model has safe empty page without ImGui\n";
     } catch (const std::exception& error) {
         std::cerr << "FAIL " << error.what() << '\n';
