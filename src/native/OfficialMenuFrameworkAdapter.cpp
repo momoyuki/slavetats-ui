@@ -752,6 +752,44 @@ FoundationLayout OfficialMenuFrameworkAdapter::calculateFoundationLayout(
     };
 }
 
+ConfirmationModalLayout calculateConfirmationModalLayout(
+    MenuPosition viewportPosition, MenuSize viewportSize) noexcept {
+    constexpr float margin = 40.0F;
+    constexpr float preferredMinWidth = 440.0F;
+    constexpr float preferredMaxWidth = 520.0F;
+    constexpr float preferredMaxHeight = 360.0F;
+    constexpr float minimumWidth = 240.0F;
+    constexpr float minimumHeight = 140.0F;
+    constexpr float textPadding = 32.0F;
+
+    const float safeWidth =
+        std::isfinite(viewportSize.width) && viewportSize.width > 0.0F
+            ? viewportSize.width
+            : 1920.0F;
+    const float safeHeight =
+        std::isfinite(viewportSize.height) && viewportSize.height > 0.0F
+            ? viewportSize.height
+            : 1080.0F;
+    const float safePosX =
+        std::isfinite(viewportPosition.x) ? viewportPosition.x : 0.0F;
+    const float safePosY =
+        std::isfinite(viewportPosition.y) ? viewportPosition.y : 0.0F;
+
+    const float usableWidth = std::max(minimumWidth, safeWidth - margin);
+    const float usableHeight = std::max(minimumHeight, safeHeight - margin);
+    const float minWidth = std::min(preferredMinWidth, usableWidth);
+    const float maxWidth = std::max(minWidth, std::min(preferredMaxWidth, usableWidth));
+    const float maxHeight = std::min(preferredMaxHeight, usableHeight);
+    const float wrapWidth = std::max(minimumWidth - textPadding, minWidth - textPadding);
+    return {
+        .center = {safePosX + safeWidth * 0.5F, safePosY + safeHeight * 0.5F},
+        .minWidth = minWidth,
+        .maxWidth = maxWidth,
+        .maxHeight = maxHeight,
+        .wrapWidth = wrapWidth,
+    };
+}
+
 std::uint32_t browserCameraTargetFormId(const ActorTarget* target) noexcept {
     return target && target->kind == ActorTargetKind::player && target->formId == 0x14
         ? target->formId : 0;
@@ -3329,19 +3367,41 @@ bool OfficialMenuFrameworkAdapter::renderLauncher(
         limitState == ThumbnailCacheClearState::pending;
     if (!opsBusyAfterBuild && ui::Button("Clear Thumbnail Cache"))
         ui::OpenPopup("Clear Thumbnail Cache?");
-    if (ui::BeginPopupModal("Clear Thumbnail Cache?")) {
-        ui::TextWrapped(
-            "Remove all cached thumbnail files from disk and clear in-memory thumbnails? Source tattoos are not deleted.");
-        if (ui::Button("Clear Cache")) {
-            if (!thumbnails.requestDiskCacheClear())
-                clearState = ThumbnailCacheClearState::failed;
-            else
-                clearState = thumbnails.diskCacheClearState();
-            ImGuiMCP::CloseCurrentPopup();
+    if (ui::IsPopupOpen("Clear Thumbnail Cache?")) {
+        const auto* modalViewport = ImGuiMCP::GetMainViewport();
+        const auto modalLayout = modalViewport
+            ? calculateConfirmationModalLayout(
+                  {modalViewport->Pos.x, modalViewport->Pos.y},
+                  {modalViewport->Size.x, modalViewport->Size.y})
+            : calculateConfirmationModalLayout({0.0F, 0.0F}, {1920.0F, 1080.0F});
+        if (modalViewport) {
+            ImGuiMCP::SetNextWindowPos(
+                {modalLayout.center.x, modalLayout.center.y},
+                ImGuiMCP::ImGuiCond_Appearing,
+                {0.5F, 0.5F});
         }
-        ImGuiMCP::SameLine();
-        if (ui::Button("Keep Cache")) ImGuiMCP::CloseCurrentPopup();
-        ImGuiMCP::EndPopup();
+        ImGuiMCP::SetNextWindowSizeConstraints(
+            {modalLayout.minWidth, 0.0F},
+            {modalLayout.maxWidth, modalLayout.maxHeight});
+        if (ui::BeginPopupModal("Clear Thumbnail Cache?", nullptr,
+                ImGuiMCP::ImGuiWindowFlags_AlwaysAutoResize |
+                ImGuiMCP::ImGuiWindowFlags_NoSavedSettings)) {
+            ImGuiMCP::PushTextWrapPos(modalLayout.wrapWidth);
+            ui::TextUnformatted(tr(
+                "Remove all cached thumbnail files from disk and clear in-memory thumbnails? Source tattoos are not deleted."));
+            ImGuiMCP::PopTextWrapPos();
+            ImGuiMCP::Spacing();
+            if (ui::Button("Clear Cache")) {
+                if (!thumbnails.requestDiskCacheClear())
+                    clearState = ThumbnailCacheClearState::failed;
+                else
+                    clearState = thumbnails.diskCacheClearState();
+                ImGuiMCP::CloseCurrentPopup();
+            }
+            ImGuiMCP::SameLine();
+            if (ui::Button("Keep Cache")) ImGuiMCP::CloseCurrentPopup();
+            ImGuiMCP::EndPopup();
+        }
     }
     if (clearState == ThumbnailCacheClearState::pending)
         ui::TextUnformatted(tr("Clearing thumbnail cache..."));
