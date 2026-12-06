@@ -378,5 +378,289 @@ int main() {
         return 1;
     }
 
+    // Mipmapped BC7/BC1 with a narrow 64x64 motif must still select mip 0 and preserve all stripes.
+    for (const auto format : {DXGI_FORMAT_BC7_UNORM, DXGI_FORMAT_BC1_UNORM}) {
+        DirectX::ScratchImage detail;
+        if (FAILED(detail.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, 512, 512, 1, 1))) return 1;
+        auto* image = detail.GetImage(0, 0, 0);
+        std::memset(image->pixels, 0, image->slicePitch);
+        for (std::size_t y = 224; y < 288; ++y) {
+            for (std::size_t x = 224; x < 288; ++x) {
+                auto* pixel = image->pixels + y * image->rowPitch + x * 4;
+                pixel[0] = ((x - 224) / 2) % 2 == 0 ? 255 : 0;
+                pixel[2] = 255 - pixel[0];
+                pixel[3] = 255;
+            }
+        }
+        DirectX::ScratchImage mipChain;
+        if (FAILED(DirectX::GenerateMipMaps(*image,
+                DirectX::TEX_FILTER_BOX | DirectX::TEX_FILTER_FORCE_NON_WIC, 0, mipChain)))
+            return 1;
+        DirectX::ScratchImage packed;
+        DirectX::Blob encoded;
+        if (FAILED(DirectX::Compress(mipChain.GetImages(), mipChain.GetImageCount(),
+                mipChain.GetMetadata(), format, DirectX::TEX_COMPRESS_BC7_QUICK, 0.5F, packed)) ||
+            FAILED(DirectX::SaveToDDSMemory(packed.GetImages(), packed.GetImageCount(),
+                packed.GetMetadata(), DirectX::DDS_FLAGS_NONE, encoded)))
+            return 1;
+        const auto result = stui::textures::makeCachedThumbnailDds({
+            static_cast<const std::uint8_t*>(encoded.GetBufferPointer()),
+            encoded.GetBufferSize()}, 192);
+        DirectX::ScratchImage output;
+        if (!result || FAILED(DirectX::LoadFromDDSMemory(result->data(), result->size(),
+                DirectX::DDS_FLAGS_NONE, nullptr, output)))
+            return 1;
+        const auto* preview = output.GetImage(0, 0, 0);
+        std::size_t transitions = 0;
+        bool previousRed = false;
+        for (std::size_t x = 0; x < preview->width; ++x) {
+            const auto* pixel =
+                preview->pixels + (preview->height / 2) * preview->rowPitch + x * 4;
+            if (pixel[3] <= 8) continue;
+            const bool red = pixel[0] > pixel[2];
+            if (red != previousRed) ++transitions;
+            previousRed = red;
+        }
+        if (transitions < 30) {
+            std::cerr << "FAIL mipmapped narrow motif must preserve stripes: " << transitions
+                      << " format " << format << "\n";
+            return 1;
+        }
+    }
+
+    // Mipmapped 1024x1024 BC2 with a large motif exercises mip-guided selection (>2x supersampling).
+    {
+        DirectX::ScratchImage raw;
+        if (FAILED(raw.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, 1024, 1024, 1, 1))) return 1;
+        auto* img = raw.GetImage(0, 0, 0);
+        std::memset(img->pixels, 0, img->slicePitch);
+        for (std::size_t y = 256; y < 768; ++y) {
+            for (std::size_t x = 256; x < 768; ++x) {
+                auto* pixel = img->pixels + y * img->rowPitch + x * 4;
+                pixel[0] = 40;
+                pixel[1] = 220;
+                pixel[2] = 60;
+                pixel[3] = 255;
+            }
+        }
+        DirectX::ScratchImage mipChain;
+        if (FAILED(DirectX::GenerateMipMaps(*img,
+                DirectX::TEX_FILTER_BOX | DirectX::TEX_FILTER_FORCE_NON_WIC, 0, mipChain)))
+            return 1;
+        DirectX::ScratchImage packed;
+        DirectX::Blob encoded;
+        if (FAILED(DirectX::Compress(mipChain.GetImages(), mipChain.GetImageCount(),
+                mipChain.GetMetadata(), DXGI_FORMAT_BC2_UNORM,
+                DirectX::TEX_COMPRESS_DEFAULT, 0.5F, packed)) ||
+            FAILED(DirectX::SaveToDDSMemory(packed.GetImages(), packed.GetImageCount(),
+                packed.GetMetadata(), DirectX::DDS_FLAGS_NONE, encoded)))
+            return 1;
+        const auto result = stui::textures::makeCachedThumbnailDds({
+            static_cast<const std::uint8_t*>(encoded.GetBufferPointer()),
+            encoded.GetBufferSize()}, 192);
+        DirectX::ScratchImage output;
+        if (!result || FAILED(DirectX::LoadFromDDSMemory(result->data(), result->size(),
+                DirectX::DDS_FLAGS_NONE, nullptr, output)))
+            return 1;
+        const auto* preview = output.GetImage(0, 0, 0);
+        const auto* center = preview->pixels + (preview->height / 2) * preview->rowPitch +
+            (preview->width / 2) * 4;
+        if (preview->width != 192 || preview->height != 192 ||
+            center[1] < 200 || center[0] > 60 || center[3] < 240) {
+            std::cerr << "FAIL mipmapped large BC7 motif should preserve color and framing\n";
+            return 1;
+        }
+    }
+
+    // Corrupt/zeroed lower mips must fall back to mip 0 instead of returning a blank thumbnail.
+    {
+        DirectX::ScratchImage raw;
+        if (FAILED(raw.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, 512, 512, 1, 1))) return 1;
+        auto* img = raw.GetImage(0, 0, 0);
+        std::memset(img->pixels, 0, img->slicePitch);
+        for (std::size_t y = 200; y < 312; ++y) {
+            for (std::size_t x = 200; x < 312; ++x) {
+                auto* pixel = img->pixels + y * img->rowPitch + x * 4;
+                pixel[0] = 240;
+                pixel[1] = 30;
+                pixel[2] = 30;
+                pixel[3] = 255;
+            }
+        }
+        DirectX::ScratchImage mipChain;
+        if (FAILED(DirectX::GenerateMipMaps(*img,
+                DirectX::TEX_FILTER_BOX | DirectX::TEX_FILTER_FORCE_NON_WIC, 0, mipChain)))
+            return 1;
+        for (std::size_t m = 1; m < mipChain.GetMetadata().mipLevels; ++m) {
+            auto* lower = mipChain.GetImage(m, 0, 0);
+            std::memset(lower->pixels, 0, lower->slicePitch);
+        }
+        DirectX::ScratchImage packed;
+        DirectX::Blob encoded;
+        if (FAILED(DirectX::Compress(mipChain.GetImages(), mipChain.GetImageCount(),
+                mipChain.GetMetadata(), DXGI_FORMAT_BC7_UNORM,
+                DirectX::TEX_COMPRESS_BC7_QUICK, 0.5F, packed)) ||
+            FAILED(DirectX::SaveToDDSMemory(packed.GetImages(), packed.GetImageCount(),
+                packed.GetMetadata(), DirectX::DDS_FLAGS_NONE, encoded)))
+            return 1;
+        const auto result = stui::textures::makeCachedThumbnailDds({
+            static_cast<const std::uint8_t*>(encoded.GetBufferPointer()),
+            encoded.GetBufferSize()}, 192);
+        DirectX::ScratchImage output;
+        if (!result || FAILED(DirectX::LoadFromDDSMemory(result->data(), result->size(),
+                DirectX::DDS_FLAGS_NONE, nullptr, output)))
+            return 1;
+        const auto* preview = output.GetImage(0, 0, 0);
+        const auto* center = preview->pixels + (preview->height / 2) * preview->rowPitch +
+            (preview->width / 2) * 4;
+        if (center[0] < 200 || center[3] < 240) {
+            std::cerr << "FAIL zeroed lower mips must fall back to mip 0 motif\n";
+            return 1;
+        }
+    }
+
+    // Non-multiple-of-4 compressed dimensions (502x302 BC7) must crop and downsample safely.
+    {
+        DirectX::ScratchImage raw;
+        if (FAILED(raw.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, 502, 302, 1, 1))) return 1;
+        auto* img = raw.GetImage(0, 0, 0);
+        std::memset(img->pixels, 0, img->slicePitch);
+        for (std::size_t y = 260; y < 302; ++y) {
+            for (std::size_t x = 460; x < 502; ++x) {
+                auto* pixel = img->pixels + y * img->rowPitch + x * 4;
+                pixel[0] = 30;
+                pixel[1] = 60;
+                pixel[2] = 240;
+                pixel[3] = 255;
+            }
+        }
+        DirectX::ScratchImage packed;
+        DirectX::Blob encoded;
+        if (FAILED(DirectX::Compress(*img, DXGI_FORMAT_BC7_UNORM,
+                DirectX::TEX_COMPRESS_BC7_QUICK, 0.5F, packed)) ||
+            FAILED(DirectX::SaveToDDSMemory(packed.GetImages(), packed.GetImageCount(),
+                packed.GetMetadata(), DirectX::DDS_FLAGS_NONE, encoded)))
+            return 1;
+        const auto result = stui::textures::makeCachedThumbnailDds({
+            static_cast<const std::uint8_t*>(encoded.GetBufferPointer()),
+            encoded.GetBufferSize()}, 192);
+        DirectX::ScratchImage output;
+        if (!result || FAILED(DirectX::LoadFromDDSMemory(result->data(), result->size(),
+                DirectX::DDS_FLAGS_NONE, nullptr, output)))
+            return 1;
+        const auto* preview = output.GetImage(0, 0, 0);
+        if (preview->width == 0 || preview->height == 0 ||
+            preview->width > 192 || preview->height > 192) {
+            std::cerr << "FAIL non-multiple-of-4 BC7 must produce valid thumbnail bounds\n";
+            return 1;
+        }
+        bool foundBlue = false;
+        for (std::size_t y = 0; y < preview->height && !foundBlue; ++y) {
+            for (std::size_t x = 0; x < preview->width; ++x) {
+                const auto* pixel = preview->pixels + y * preview->rowPitch + x * 4;
+                if (pixel[2] > 200 && pixel[3] > 200) {
+                    foundBlue = true;
+                    break;
+                }
+            }
+        }
+        if (!foundBlue) {
+            std::cerr << "FAIL non-multiple-of-4 BC7 edge motif must remain visible\n";
+            return 1;
+        }
+    }
+
+    // BC3 transparent blocks encoded with index-6 (explicit zero) must be skipped accurately.
+    {
+        std::array<std::uint8_t, 8 * 8 * 16> bc3Blocks{};
+        for (std::size_t i = 0; i < 64; ++i) {
+            auto* b = bc3Blocks.data() + i * 16;
+            b[0] = 0;
+            b[1] = 255;
+            // All 16 texels use alpha index 6 (0b110 = explicit 0): 0x0000DB6DB6DB6DB6.
+            constexpr std::uint64_t allSix = 0x0000DB6DB6DB6DB6ULL;
+            std::memcpy(b + 2, &allSix, 6);
+        }
+        const auto emptyIdx6 = stui::textures::visibleBc3AlphaBounds(bc3Blocks, 32, 32, 8 * 16);
+        if (emptyIdx6.left != 0.0F || emptyIdx6.top != 0.0F ||
+            emptyIdx6.right != 1.0F || emptyIdx6.bottom != 1.0F) {
+            std::cerr << "FAIL all-index-6 transparent BC3 must fall back to full bounds\n";
+            return 1;
+        }
+        // Place one visible block at (3, 4) with alpha index 7 (explicit 255) on texel 0.
+        auto* visible = bc3Blocks.data() + (4 * 8 + 3) * 16;
+        constexpr std::uint64_t oneSevenRestSix = 0x0000DB6DB6DB6DB7ULL;
+        std::memcpy(visible + 2, &oneSevenRestSix, 6);
+        const auto singleIdx7 = stui::textures::visibleBc3AlphaBounds(bc3Blocks, 32, 32, 8 * 16);
+        if (!(singleIdx7.left > 0.0F && singleIdx7.top > 0.0F &&
+                singleIdx7.right < 1.0F && singleIdx7.bottom < 1.0F)) {
+            std::cerr << "FAIL BC3 index-7 pixel among index-6 transparent blocks must be detected\n";
+            return 1;
+        }
+    }
+
+    // Sparse RGBA with extreme corner-adjacent marks validates exterior-only bounds scanning.
+    {
+        constexpr std::size_t w = 64, h = 64;
+        std::vector<std::uint8_t> rgba(w * h * 4, 0);
+        // Two pixels: one near top-right, one near bottom-left.
+        rgba[(10 * w + 50) * 4 + 3] = 255;
+        rgba[(52 * w + 12) * 4 + 3] = 255;
+        const auto bounds = stui::textures::visibleAlphaBounds(rgba, w, h, w * 4);
+        // Expected raw box [12, 10]..[51, 53], padX=(39+9)/10=4 -> [8, 55], padY=(43+9)/10=5 -> [5, 58].
+        if (bounds.left != 8.0F / w || bounds.top != 5.0F / h ||
+            bounds.right != 55.0F / w || bounds.bottom != 58.0F / h) {
+            std::cerr << "FAIL exterior-only RGBA alpha bounds mismatch\n";
+            return 1;
+        }
+    }
+
+    // Corrupt/zeroed intermediate mip (chosenMip != coarseMip) must fall back to mip 0.
+    {
+        DirectX::ScratchImage raw;
+        if (FAILED(raw.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, 2048, 2048, 1, 1))) return 1;
+        auto* img = raw.GetImage(0, 0, 0);
+        std::memset(img->pixels, 0, img->slicePitch);
+        for (std::size_t y = 200; y < 1848; ++y) {
+            for (std::size_t x = 200; x < 1848; ++x) {
+                auto* pixel = img->pixels + y * img->rowPitch + x * 4;
+                pixel[0] = 20;
+                pixel[1] = 200;
+                pixel[2] = 220;
+                pixel[3] = 255;
+            }
+        }
+        DirectX::ScratchImage mipChain;
+        if (FAILED(DirectX::GenerateMipMaps(*img,
+                DirectX::TEX_FILTER_BOX | DirectX::TEX_FILTER_FORCE_NON_WIC, 0, mipChain)))
+            return 1;
+        // Keep mip 0 and coarse mip 2 (512px) valid, but zero intermediate mip 1 (1024px).
+        if (auto* mip1 = mipChain.GetImage(1, 0, 0)) {
+            std::memset(mip1->pixels, 0, mip1->slicePitch);
+        }
+        DirectX::ScratchImage packed;
+        DirectX::Blob encoded;
+        if (FAILED(DirectX::Compress(mipChain.GetImages(), mipChain.GetImageCount(),
+                mipChain.GetMetadata(), DXGI_FORMAT_BC2_UNORM,
+                DirectX::TEX_COMPRESS_DEFAULT, 0.5F, packed)) ||
+            FAILED(DirectX::SaveToDDSMemory(packed.GetImages(), packed.GetImageCount(),
+                packed.GetMetadata(), DirectX::DDS_FLAGS_NONE, encoded)))
+            return 1;
+        const auto result = stui::textures::makeCachedThumbnailDds({
+            static_cast<const std::uint8_t*>(encoded.GetBufferPointer()),
+            encoded.GetBufferSize()}, 384);
+        DirectX::ScratchImage output;
+        if (!result || FAILED(DirectX::LoadFromDDSMemory(result->data(), result->size(),
+                DirectX::DDS_FLAGS_NONE, nullptr, output)))
+            return 1;
+        const auto* preview = output.GetImage(0, 0, 0);
+        const auto* center = preview->pixels + (preview->height / 2) * preview->rowPitch +
+            (preview->width / 2) * 4;
+        if (center[1] < 160 || center[2] < 180 || center[3] < 240) {
+            std::cerr << "FAIL zeroed intermediate mip must fall back to mip 0 motif\n";
+            return 1;
+        }
+    }
+
     return 0;
 }
