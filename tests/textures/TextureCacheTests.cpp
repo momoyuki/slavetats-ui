@@ -159,6 +159,39 @@ void doesNotRetainOversizedEntryAndResetsByteAccounting() {
     expect(cache.bytes() == 0, "clear should reset byte accounting");
 }
 
+void tracksStatsAcrossHitsMissesEvictionsExpiryAndClear() {
+    using namespace std::chrono_literals;
+    const auto start = stui::textures::TextureCacheTimePoint{};
+    stui::textures::TextureCache<int> cache(2, 2min, 10,
+        [](const int& value) { return static_cast<std::size_t>(value); });
+
+    const auto initial = cache.stats();
+    expect(initial.entries == 0 && initial.capacity == 2 && initial.bytes == 0 &&
+            initial.maxBytes == 10 && initial.peakBytes == 0 && initial.hits == 0 &&
+            initial.misses == 0 && initial.evictions == 0 && initial.expiredPrunes == 0 &&
+            initial.clears == 0,
+        "initial stats should be zeroed with configured capacity and byte budget");
+
+    expect(cache.get("absent", start) == nullptr, "absent lookup should miss");
+    cache.getOrLoad("a", [] { return std::make_shared<int>(6); }, start);
+    cache.getOrLoad("b", [] { return std::make_shared<int>(4); }, start);
+    expect(cache.get("a", start + 10s) != nullptr, "cached lookup should hit");
+    // Loading 5 bytes evicts "b" (4 bytes) to fit within maxBytes=10? Wait: 6+4+5=15 -> evicts b (4) -> 11 > 10 -> evicts a (6) -> 5.
+    cache.getOrLoad("c", [] { return std::make_shared<int>(5); }, start + 20s);
+    cache.pruneExpired(start + 3min);
+    cache.getOrLoad("d", [] { return std::make_shared<int>(3); }, start + 3min);
+    cache.clear();
+
+    const auto s = cache.stats();
+    expect(s.entries == 0 && s.bytes == 0, "cleared cache should hold zero entries and bytes");
+    expect(s.peakBytes == 10, "peak bytes should preserve high-water mark");
+    expect(s.hits == 1, "expected exactly one hit");
+    expect(s.misses == 5, "expected five misses (absent + 4 initial getOrLoad calls)");
+    expect(s.evictions == 2, "expected two LRU/budget evictions");
+    expect(s.expiredPrunes == 1, "expected one TTL prune");
+    expect(s.clears == 1, "expected one clear");
+}
+
 }  // namespace
 
 int main() {
@@ -172,5 +205,7 @@ int main() {
     run("cache honors byte budget and recency", limitsCachedBytesAndKeepsRecentEntries);
     run("oversized and expired entries do not consume cache budget",
         doesNotRetainOversizedEntryAndResetsByteAccounting);
+    run("tracks cache stats across hits, misses, evictions, expiry, and clear",
+        tracksStatsAcrossHitsMissesEvictionsExpiryAndClear);
     return 0;
 }

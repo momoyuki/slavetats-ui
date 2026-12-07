@@ -445,6 +445,17 @@ void contextualFacetsReuseStorageAcrossUnrelatedChanges() {
 
 }
 
+void totalTextureCountMatchesCatalogWithoutCopyingDefinitions() {
+    TattooCatalogSnapshot current;
+    NativeCatalogBrowserModel model([&current] { return current; });
+    expect(model.totalTextureCount() == 0, "expected zero count when catalog snapshot is null");
+
+    current = catalogWithEntries(7);
+    expect(model.totalTextureCount() == 7, "expected totalTextureCount to refresh and return catalog size");
+    expect(model.totalTextureCount() == model.diskCacheBuildPaths().size(),
+        "expected totalTextureCount to match diskCacheBuildPaths().size()");
+}
+
 template <class Test>
 int run(std::string_view name, Test&& test) {
     try {
@@ -487,5 +498,7 @@ int main() {
         recentUpdateClampsPageWithoutClearingOtherFilters);
     failures += run("material filters compose and persist across refresh",
         materialFiltersComposeAndPersistAcrossCatalogRefresh);
+    failures += run("totalTextureCount matches catalog size",
+        totalTextureCountMatchesCatalogWithoutCopyingDefinitions);
     return failures == 0 ? 0 : 1;
 }

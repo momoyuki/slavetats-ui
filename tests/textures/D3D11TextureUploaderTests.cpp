@@ -662,5 +662,54 @@ int main() {
         }
     }
 
+    // Streaming BC3 row-band accumulator must preserve gradients across top, middle, and bottom
+    // output rows at near-1:1 and fractional downsample ratios.
+    {
+        DirectX::ScratchImage raw;
+        if (FAILED(raw.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, 512, 512, 1, 1))) return 1;
+        auto* img = raw.GetImage(0, 0, 0);
+        std::memset(img->pixels, 0, img->slicePitch);
+        // Place three distinct colored bands inside a 210x210 motif (fractional ratio -> 192x192).
+        for (std::size_t y = 101; y < 311; ++y) {
+            for (std::size_t x = 101; x < 311; ++x) {
+                auto* pixel = img->pixels + y * img->rowPitch + x * 4;
+                if (y < 171) {
+                    pixel[0] = 240; pixel[1] = 20; pixel[2] = 20; pixel[3] = 255;
+                } else if (y < 241) {
+                    pixel[0] = 20; pixel[1] = 240; pixel[2] = 20; pixel[3] = 255;
+                } else {
+                    pixel[0] = 20; pixel[1] = 20; pixel[2] = 240; pixel[3] = 255;
+                }
+            }
+        }
+        DirectX::ScratchImage packed;
+        DirectX::Blob encoded;
+        if (FAILED(DirectX::Compress(*img, DXGI_FORMAT_BC3_UNORM,
+                DirectX::TEX_COMPRESS_DEFAULT, 0.5F, packed)) ||
+            FAILED(DirectX::SaveToDDSMemory(packed.GetImages(), packed.GetImageCount(),
+                packed.GetMetadata(), DirectX::DDS_FLAGS_NONE, encoded)))
+            return 1;
+        const auto result = stui::textures::makeCachedThumbnailDds({
+            static_cast<const std::uint8_t*>(encoded.GetBufferPointer()),
+            encoded.GetBufferSize()}, 192);
+        DirectX::ScratchImage output;
+        if (!result || FAILED(DirectX::LoadFromDDSMemory(result->data(), result->size(),
+                DirectX::DDS_FLAGS_NONE, nullptr, output)))
+            return 1;
+        const auto* preview = output.GetImage(0, 0, 0);
+        const auto* topBand = preview->pixels + (preview->height / 4) * preview->rowPitch +
+            (preview->width / 2) * 4;
+        const auto* midBand = preview->pixels + (preview->height / 2) * preview->rowPitch +
+            (preview->width / 2) * 4;
+        const auto* botBand = preview->pixels + (preview->height * 3 / 4) * preview->rowPitch +
+            (preview->width / 2) * 4;
+        if (topBand[0] < 200 || topBand[3] < 240 ||
+            midBand[1] < 200 || midBand[3] < 240 ||
+            botBand[2] < 200 || botBand[3] < 240) {
+            std::cerr << "FAIL streaming BC3 row-band accumulator corrupted vertical bands\n";
+            return 1;
+        }
+    }
+
     return 0;
 }

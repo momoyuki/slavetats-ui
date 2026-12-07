@@ -279,11 +279,36 @@ bool makeBc3Thumbnail(const DirectX::Image& source, DirectX::ScratchImage& thumb
         ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM;
     if (FAILED(thumbnail.Initialize2D(outputFormat, width, height, 1, 1))) return false;
 
+    auto* image = thumbnail.GetImage(0, 0, 0);
+    if (!image) return false;
+    std::memset(image->pixels, 0, image->slicePitch);
+
     struct Accumulator {
         std::uint64_t red{}, green{}, blue{}, alphaSum{};
         std::uint8_t maximumAlpha{};
     };
-    std::vector<Accumulator> accumulated(width * height);
+    // Because height <= cropHeight, one 4-row BC3 block row spans at most 4 output rows.
+    // Streaming a 4-row ring buffer keeps peak accumulator memory ~80 KiB (at width=512)
+    // instead of ~10.5 MiB while producing bit-identical output.
+    constexpr std::size_t kBandRows = 4;
+    std::vector<Accumulator> band(kBandRows * width);
+    std::size_t flushedY = 0;
+
+    const auto flushRow = [&](std::size_t oy) noexcept {
+        auto* accumRow = band.data() + (oy % kBandRows) * width;
+        auto* outRow = image->pixels + oy * image->rowPitch;
+        for (std::size_t x = 0; x < width; ++x) {
+            const auto& value = accumRow[x];
+            if (value.alphaSum == 0) continue;
+            auto* pixel = outRow + x * 4;
+            pixel[0] = static_cast<std::uint8_t>(value.red / value.alphaSum);
+            pixel[1] = static_cast<std::uint8_t>(value.green / value.alphaSum);
+            pixel[2] = static_cast<std::uint8_t>(value.blue / value.alphaSum);
+            pixel[3] = value.maximumAlpha;
+        }
+        std::memset(accumRow, 0, width * sizeof(Accumulator));
+    };
+
     std::vector<std::uint32_t> outXTable(cropWidth);
     for (std::size_t x = 0; x < cropWidth; ++x) {
         outXTable[x] = static_cast<std::uint32_t>(x * width / cropWidth);
@@ -310,6 +335,11 @@ bool makeBc3Thumbnail(const DirectX::Image& source, DirectX::ScratchImage& thumb
         const std::size_t baseY = blockY * 4;
         const std::size_t yStart = baseY < cropTop ? cropTop - baseY : 0;
         const std::size_t yEnd = std::min<std::size_t>(4, cropBottom - baseY);
+        if (yStart >= yEnd) continue;
+        const std::size_t minOutY = outYTable[baseY + yStart - cropTop];
+        while (flushedY < minOutY) {
+            flushRow(flushedY++);
+        }
         const auto* blockRow = source.pixels + blockY * source.rowPitch;
         for (std::size_t blockX = startBlockX; blockX < endBlockX; ++blockX) {
             const auto* block = blockRow + blockX * 16;
@@ -338,7 +368,7 @@ bool makeBc3Thumbnail(const DirectX::Image& source, DirectX::ScratchImage& thumb
             const std::size_t xEnd = std::min<std::size_t>(4, cropRight - baseX);
             for (std::size_t y = yStart; y < yEnd; ++y) {
                 const std::size_t outputY = outYTable[baseY + y - cropTop];
-                auto* accumRow = accumulated.data() + outputY * width;
+                auto* accumRow = band.data() + (outputY % kBandRows) * width;
                 for (std::size_t x = xStart; x < xEnd; ++x) {
                     const auto pixel = y * 4 + x;
                     const auto opacity = alpha[(alphaIndices >> (pixel * 3)) & 7];
@@ -354,21 +384,8 @@ bool makeBc3Thumbnail(const DirectX::Image& source, DirectX::ScratchImage& thumb
             }
         }
     }
-    auto* image = thumbnail.GetImage(0, 0, 0);
-    if (!image) return false;
-    std::memset(image->pixels, 0, image->slicePitch);
-    for (std::size_t y = 0; y < height; ++y) {
-        const auto* accumRow = accumulated.data() + y * width;
-        auto* outRow = image->pixels + y * image->rowPitch;
-        for (std::size_t x = 0; x < width; ++x) {
-            const auto& value = accumRow[x];
-            if (value.alphaSum == 0) continue;
-            auto* pixel = outRow + x * 4;
-            pixel[0] = static_cast<std::uint8_t>(value.red / value.alphaSum);
-            pixel[1] = static_cast<std::uint8_t>(value.green / value.alphaSum);
-            pixel[2] = static_cast<std::uint8_t>(value.blue / value.alphaSum);
-            pixel[3] = value.maximumAlpha;
-        }
+    while (flushedY < height) {
+        flushRow(flushedY++);
     }
     visibleBounds = {};
     return true;
@@ -719,11 +736,12 @@ bool downsampleCroppedRgba(
     return true;
 }
 
-bool makeGenericThumbnail(const DirectX::ScratchImage& source,
+bool makeGenericThumbnail(std::span<const DirectX::Image> mips,
     DirectX::ScratchImage& thumbnail, D3D11Texture::UvBounds& visibleBounds,
     std::size_t maxThumbnailSize) {
-    const auto* first = source.GetImage(0, 0, 0);
-    if (!first || maxThumbnailSize == 0 ||
+    if (mips.empty()) return false;
+    const auto* first = &mips[0];
+    if (maxThumbnailSize == 0 ||
         (first->width <= maxThumbnailSize && first->height <= maxThumbnailSize)) return false;
     const auto outputFormat = DirectX::IsSRGB(first->format)
         ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -758,7 +776,7 @@ bool makeGenericThumbnail(const DirectX::ScratchImage& source,
     };
 
     if (DirectX::IsCompressed(first->format)) {
-        const std::size_t mipLevels = source.GetMetadata().mipLevels;
+        const std::size_t mipLevels = mips.size();
         std::size_t chosenMip = 0;
         bool reusedCoarse = false;
 
@@ -766,15 +784,15 @@ bool makeGenericThumbnail(const DirectX::ScratchImage& source,
             // Pick a coarse mip (~256..512px) to estimate motif coverage cheaply.
             std::size_t coarseMip = 0;
             for (std::size_t m = 1; m < mipLevels; ++m) {
-                const auto* candidate = source.GetImage(m, 0, 0);
-                if (!candidate || std::max(candidate->width, candidate->height) < 256) break;
+                const auto* candidate = &mips[m];
+                if (std::max(candidate->width, candidate->height) < 256) break;
                 coarseMip = m;
                 if (std::max(candidate->width, candidate->height) <= 512) break;
             }
             if (coarseMip > 0) {
-                const auto* coarseImg = source.GetImage(coarseMip, 0, 0);
+                const auto* coarseImg = &mips[coarseMip];
                 SparseRgbaRegion coarseRegion;
-                if (coarseImg && decompressSparseCompressed(*coarseImg, outputFormat, coarseRegion) &&
+                if (decompressSparseCompressed(*coarseImg, outputFormat, coarseRegion) &&
                     !coarseRegion.empty) {
                     const auto* cImg = coarseRegion.image();
                     std::size_t cL{}, cT{}, cR{}, cB{};
@@ -794,8 +812,7 @@ bool makeGenericThumbnail(const DirectX::ScratchImage& source,
 
                         // Choose the highest mip level whose motif crop still has >= 2x supersampling.
                         for (std::size_t m = 1; m < mipLevels; ++m) {
-                            const auto* cand = source.GetImage(m, 0, 0);
-                            if (!cand) break;
+                            const auto* cand = &mips[m];
                             if (cand->width <= maxThumbnailSize && cand->height <= maxThumbnailSize)
                                 break;
                             const double cropLongest = std::max(
@@ -815,9 +832,9 @@ bool makeGenericThumbnail(const DirectX::ScratchImage& source,
         }
 
         if (!reusedCoarse) {
-            const auto* targetImg = source.GetImage(chosenMip, 0, 0);
+            const auto* targetImg = &mips[chosenMip];
             bool hasVisible = false;
-            bool ok = targetImg && decompressSparseCompressed(*targetImg, outputFormat, sparseRegion);
+            bool ok = decompressSparseCompressed(*targetImg, outputFormat, sparseRegion);
             if (ok) {
                 crop = computeRegionCrop(sparseRegion, hasVisible);
             }
@@ -897,16 +914,30 @@ std::optional<std::vector<std::uint8_t>> makeCachedThumbnailDds(
     };
 
     const auto decodeStart = std::chrono::steady_clock::now();
-    auto decoded = decodeDds(ddsBytes);
+    // Prefer a zero-copy slice view directly into ddsBytes to avoid duplicating
+    // 21-85 MiB source mip chains; fall back to DirectXTex decode for legacy formats.
+    auto view = tryViewDds(ddsBytes);
+    std::optional<DirectX::ScratchImage> decodedStorage;
+    std::span<const DirectX::Image> mips;
+    if (view) {
+        mips = view->mips;
+    } else {
+        auto decoded = decodeDds(ddsBytes);
+        if (!decoded) {
+            report(CachedThumbnailTimingStage::decode, decodeStart);
+            return std::nullopt;
+        }
+        decodedStorage = std::move(*decoded);
+        mips = {decodedStorage->GetImages(), decodedStorage->GetImageCount()};
+    }
     report(CachedThumbnailTimingStage::decode, decodeStart);
-    if (!decoded) return std::nullopt;
-    const auto* first = decoded->GetImage(0, 0, 0);
-    if (!first) return std::nullopt;
+    if (mips.empty()) return std::nullopt;
+    const auto* first = &mips[0];
     DirectX::ScratchImage thumbnail;
     D3D11Texture::UvBounds bounds;
     const auto resizeStart = std::chrono::steady_clock::now();
     const bool resized = makeBc3Thumbnail(*first, thumbnail, bounds, maxThumbnailSize) ||
-        makeGenericThumbnail(*decoded, thumbnail, bounds, maxThumbnailSize);
+        makeGenericThumbnail(mips, thumbnail, bounds, maxThumbnailSize);
     report(CachedThumbnailTimingStage::resize, resizeStart);
     if (!resized) {
         if (first->width <= maxThumbnailSize && first->height <= maxThumbnailSize &&
@@ -1022,26 +1053,40 @@ D3D11TextureResult uploadDdsTexture(
         return std::unexpected(D3D11TextureError::missingDevice);
     }
 
-    auto decoded = decodeDds(ddsBytes);
-    if (!decoded) {
+    auto view = tryViewDds(ddsBytes);
+    std::optional<DirectX::ScratchImage> decodedStorage;
+    DirectX::TexMetadata metadata{};
+    std::span<const DirectX::Image> mips;
+    if (view) {
+        metadata = view->metadata;
+        mips = view->mips;
+    } else {
+        auto decoded = decodeDds(ddsBytes);
+        if (!decoded) {
+            return std::unexpected(D3D11TextureError::invalidData);
+        }
+        metadata = decoded->GetMetadata();
+        decodedStorage = std::move(*decoded);
+        mips = {decodedStorage->GetImages(), decodedStorage->GetImageCount()};
+    }
+    if (mips.empty()) {
         return std::unexpected(D3D11TextureError::invalidData);
     }
 
     D3D11Texture texture;
     ID3D11ShaderResourceView* shaderResourceView = nullptr;
-    const auto& metadata = decoded->GetMetadata();
-    const auto* firstImage = decoded->GetImage(0, 0, 0);
+    const auto* firstImage = &mips[0];
     DirectX::ScratchImage thumbnail;
     D3D11Texture::UvBounds reducedBounds;
-    const bool reduced = firstImage &&
-        (makeBc3Thumbnail(*firstImage, thumbnail, reducedBounds, maxThumbnailSize) ||
-            makeGenericThumbnail(*decoded, thumbnail, reducedBounds, maxThumbnailSize));
+    const bool reduced =
+        makeBc3Thumbnail(*firstImage, thumbnail, reducedBounds, maxThumbnailSize) ||
+        makeGenericThumbnail(mips, thumbnail, reducedBounds, maxThumbnailSize);
     if (!reduced && (metadata.width > maxThumbnailSize || metadata.height > maxThumbnailSize))
         return std::unexpected(D3D11TextureError::invalidData);
     const HRESULT result = DirectX::CreateShaderResourceView(
         device,
-        reduced ? thumbnail.GetImages() : decoded->GetImages(),
-        reduced ? thumbnail.GetImageCount() : decoded->GetImageCount(),
+        reduced ? thumbnail.GetImages() : mips.data(),
+        reduced ? thumbnail.GetImageCount() : mips.size(),
         reduced ? thumbnail.GetMetadata() : metadata,
         &shaderResourceView);
     if (FAILED(result)) {
@@ -1054,8 +1099,8 @@ D3D11TextureResult uploadDdsTexture(
 
     texture.width = reduced ? thumbnail.GetMetadata().width : metadata.width;
     texture.height = reduced ? thumbnail.GetMetadata().height : metadata.height;
-    const auto* uploadedImages = reduced ? thumbnail.GetImages() : decoded->GetImages();
-    const auto uploadedCount = reduced ? thumbnail.GetImageCount() : decoded->GetImageCount();
+    const auto* uploadedImages = reduced ? thumbnail.GetImages() : mips.data();
+    const auto uploadedCount = reduced ? thumbnail.GetImageCount() : mips.size();
     for (std::size_t index = 0; index < uploadedCount; ++index) {
         const auto bytes = uploadedImages[index].slicePitch;
         if (bytes > std::numeric_limits<std::size_t>::max() - texture.byteSize) {

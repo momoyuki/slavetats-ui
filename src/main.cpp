@@ -39,6 +39,11 @@
 #include "textures/ExactStreamReader.h"
 #include "textures/ScheduledTextureArchiveReader.h"
 
+#define interface __STRUCT__
+#include <dxgi1_4.h>
+#undef interface
+#include <psapi.h>
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -205,6 +210,8 @@ native::NativeSlotWorkflowRuntime g_nativeSlotWorkflowRuntime(
         return g_applicationRuntime.service().commitCatalogPreview(request);
     });
 
+void logMemoryStats(std::string_view event);
+
 namespace {
 struct LatentApplyHookInstaller {
     LatentApplyHookInstaller() {
@@ -249,6 +256,7 @@ native::CacheBuildPerfLog g_cacheBuildPerfLog(
             summary.avgResize,
             summary.avgEncode,
             summary.avgStore);
+        logMemoryStats("cache-build-summary");
         if (auto log = spdlog::default_logger()) {
             log->flush();
         }
@@ -271,6 +279,100 @@ std::unique_ptr<native::NativeThumbnailRuntime> makeUnavailableNativeThumbnailRu
 
 std::unique_ptr<native::NativeThumbnailRuntime> g_nativeThumbnailRuntime =
     makeUnavailableNativeThumbnailRuntime();
+
+struct ProcessMemorySnapshot {
+    bool ramAvailable{};
+    std::uint64_t ramWorkingSetBytes{};
+    std::uint64_t ramPrivateBytes{};
+    bool vramAvailable{};
+    std::uint64_t vramUsedBytes{};
+    std::uint64_t vramBudgetBytes{};
+};
+
+ProcessMemorySnapshot queryProcessMemorySnapshot() noexcept {
+    ProcessMemorySnapshot snapshot{};
+    PROCESS_MEMORY_COUNTERS_EX pmc{};
+    pmc.cb = sizeof(pmc);
+    if (K32GetProcessMemoryInfo(GetCurrentProcess(),
+            reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pmc), sizeof(pmc))) {
+        snapshot.ramAvailable = true;
+        snapshot.ramWorkingSetBytes = pmc.WorkingSetSize;
+        snapshot.ramPrivateBytes = pmc.PrivateUsage;
+    }
+    auto* renderer = RE::BSGraphics::Renderer::GetSingleton();
+    auto* const device = renderer
+        ? reinterpret_cast<ID3D11Device*>(renderer->GetRuntimeData().forwarder)
+        : nullptr;
+    if (device && (device->GetCreationFlags() & D3D11_CREATE_DEVICE_SINGLETHREADED) == 0) {
+        IDXGIDevice* dxgiDevice = nullptr;
+        if (SUCCEEDED(device->QueryInterface(__uuidof(IDXGIDevice),
+                reinterpret_cast<void**>(&dxgiDevice))) && dxgiDevice) {
+            IDXGIAdapter* adapter = nullptr;
+            if (SUCCEEDED(dxgiDevice->GetAdapter(&adapter)) && adapter) {
+                IDXGIAdapter3* adapter3 = nullptr;
+                if (SUCCEEDED(adapter->QueryInterface(__uuidof(IDXGIAdapter3),
+                        reinterpret_cast<void**>(&adapter3))) && adapter3) {
+                    DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+                    if (SUCCEEDED(adapter3->QueryVideoMemoryInfo(
+                            0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info))) {
+                        snapshot.vramAvailable = true;
+                        snapshot.vramUsedBytes = info.CurrentUsage;
+                        snapshot.vramBudgetBytes = info.Budget;
+                    }
+                    adapter3->Release();
+                }
+                adapter->Release();
+            }
+            dxgiDevice->Release();
+        }
+    }
+    return snapshot;
+}
+
+void logMemoryStats(std::string_view event) {
+    constexpr double kBytesPerMiB = 1024.0 * 1024.0;
+    const auto proc = queryProcessMemorySnapshot();
+    const auto thumb = g_nativeThumbnailRuntime
+        ? g_nativeThumbnailRuntime->memoryStats()
+        : native::NativeThumbnailMemoryStats{};
+    const auto ramWs = proc.ramAvailable
+        ? std::format("{:.1f}MiB", static_cast<double>(proc.ramWorkingSetBytes) / kBytesPerMiB)
+        : std::string("n/a");
+    const auto ramPrivate = proc.ramAvailable
+        ? std::format("{:.1f}MiB", static_cast<double>(proc.ramPrivateBytes) / kBytesPerMiB)
+        : std::string("n/a");
+    const auto vramUsed = proc.vramAvailable
+        ? std::format("{:.1f}MiB", static_cast<double>(proc.vramUsedBytes) / kBytesPerMiB)
+        : std::string("n/a");
+    const auto vramBudget = proc.vramAvailable
+        ? std::format("{:.1f}MiB", static_cast<double>(proc.vramBudgetBytes) / kBytesPerMiB)
+        : std::string("n/a");
+    const auto cacheMax = thumb.gpuCache.maxBytes == SIZE_MAX
+        ? std::string("unbounded")
+        : std::format("{:.1f}MiB", static_cast<double>(thumb.gpuCache.maxBytes) / kBytesPerMiB);
+    logger::info(
+        "SlaveTatsUI [MemoryStats] event={} ram_ws={} ram_private={} vram_used={} vram_budget={} "
+        "gpu_cache={:.2f}MiB/{} (entries={}/{}, peak={:.2f}MiB, hits={}, misses={}, evict={}, prune={}, clears={}) "
+        "pinned={:.2f}MiB ({}) disk={:.2f}MiB",
+        event,
+        ramWs,
+        ramPrivate,
+        vramUsed,
+        vramBudget,
+        static_cast<double>(thumb.gpuCache.bytes) / kBytesPerMiB,
+        cacheMax,
+        thumb.gpuCache.entries,
+        thumb.gpuCache.capacity,
+        static_cast<double>(thumb.gpuCache.peakBytes) / kBytesPerMiB,
+        thumb.gpuCache.hits,
+        thumb.gpuCache.misses,
+        thumb.gpuCache.evictions,
+        thumb.gpuCache.expiredPrunes,
+        thumb.gpuCache.clears,
+        static_cast<double>(thumb.pinnedViews.bytes) / kBytesPerMiB,
+        thumb.pinnedViews.entries,
+        static_cast<double>(thumb.diskCacheBytes) / kBytesPerMiB);
+}
 bool g_nativeThumbnailRuntimeUnavailableLogged{};
 native::NativeMenu* g_nativeMenu{};
 native::SkyrimBrowserCameraPort g_browserCameraPort;
@@ -337,6 +439,13 @@ static void onSKSEMessage(SKSE::MessagingInterface::Message* msg) {
     case SKSE::MessagingInterface::kPreLoadGame:
     case SKSE::MessagingInterface::kNewGame:
         if (g_nativeMenu) g_nativeMenu->close();
+        if (g_nativeThumbnailRuntime) {
+            const auto stats = g_nativeThumbnailRuntime->memoryStats();
+            if (stats.gpuCache.entries > 0 || stats.pinnedViews.entries > 0) {
+                g_nativeThumbnailRuntime->releaseGpuCache();
+                logMemoryStats("game-load-release");
+            }
+        }
         g_browserCameraCoordinator.resetGameSession();
         g_applicationRuntime.runtime().invalidateCatalogPreview();
         g_nativeSlotWorkflowRuntime.invalidateCatalogPreview();
@@ -392,53 +501,8 @@ static void onSKSEMessage(SKSE::MessagingInterface::Message* msg) {
         }
         break;
     case SKSE::MessagingInterface::kDataLoaded:
-        {
-            std::array<wchar_t, 32768> executablePath{};
-            const DWORD pathLength = GetModuleFileNameW(
-                nullptr, executablePath.data(), static_cast<DWORD>(executablePath.size()));
-
-            if (pathLength == 0 || pathLength >= executablePath.size()) {
-                logger::warn(
-                    "SlaveTatsUI: cannot locate Skyrim executable for effective JSON scan (error={})",
-                    GetLastError());
-            } else try {
-                const auto sourceDirectory = std::filesystem::path(
-                    executablePath.data(), executablePath.data() + pathLength).parent_path()
-                    / L"Data" / repository::kTattooSourceRelativeDirectory;
-                if (!g_catalogWorker) g_catalogWorker = std::make_unique<native::NativeThumbnailWorker>();
-                g_tattooCatalogStore.refreshAsync(sourceDirectory,
-                    [](auto task) { g_catalogWorker->submit(std::move(task)); },
-                    [sourceDirectory](auto catalog) {
-                        if (!catalog) {
-                            logger::warn(
-                                "SlaveTatsUI: effective JSON scan failed for '{}': {}",
-                                sourceDirectory.string(),
-                                catalog.error().message());
-                        } else {
-                            logger::info(
-                                "SlaveTatsUI: loaded {} tattoo definitions from {} sources ({} issues)",
-                                (*catalog)->repository.query().totalEntries,
-                                (*catalog)->sourceCount,
-                                (*catalog)->issues.size());
-                            for (const auto& issue : (*catalog)->issues) {
-                                if (issue.entryIndex) {
-                                    logger::warn(
-                                        "SlaveTatsUI: source '{}' entry {} skipped: {}",
-                                        issue.sourceId, *issue.entryIndex, issue.message);
-                                } else {
-                                    logger::warn(
-                                        "SlaveTatsUI: source '{}' skipped: {}",
-                                        issue.sourceId, issue.message);
-                                }
-                            }
-                        }
-                    });
-            } catch (const std::exception& error) {
-                logger::warn(
-                    "SlaveTatsUI: effective JSON scan aborted without blocking UI: {}",
-                    error.what());
-            }
-        }
+        // Initialize the thumbnail runtime before starting the async catalog scan so
+        // g_nativeThumbnailRuntime is immutable before catalog completion tasks run.
         {
             std::array<wchar_t, 32768> executablePath{};
             const DWORD pathLength = GetModuleFileNameW(
@@ -560,6 +624,62 @@ static void onSKSEMessage(SKSE::MessagingInterface::Message* msg) {
                 logger::info(
                     "SlaveTatsUI: native thumbnail runtime initialized (capacity=64, vramCacheBudget=16MiB, requestedDiskCacheBudget={}MiB, ttl=2m)",
                     g_thumbnailCacheSetting->limitMiB());
+            }
+        }
+        {
+            std::array<wchar_t, 32768> executablePath{};
+            const DWORD pathLength = GetModuleFileNameW(
+                nullptr, executablePath.data(), static_cast<DWORD>(executablePath.size()));
+
+            if (pathLength == 0 || pathLength >= executablePath.size()) {
+                logger::warn(
+                    "SlaveTatsUI: cannot locate Skyrim executable for effective JSON scan (error={})",
+                    GetLastError());
+            } else try {
+                const auto sourceDirectory = std::filesystem::path(
+                    executablePath.data(), executablePath.data() + pathLength).parent_path()
+                    / L"Data" / repository::kTattooSourceRelativeDirectory;
+                if (!g_catalogWorker) g_catalogWorker = std::make_unique<native::NativeThumbnailWorker>();
+                g_tattooCatalogStore.refreshAsync(sourceDirectory,
+                    [](auto task) { g_catalogWorker->submit(std::move(task)); },
+                    [sourceDirectory](auto catalog) {
+                        if (!catalog) {
+                            logger::warn(
+                                "SlaveTatsUI: effective JSON scan failed for '{}': {}",
+                                sourceDirectory.string(),
+                                catalog.error().message());
+                        } else {
+                            logger::info(
+                                "SlaveTatsUI: loaded {} tattoo definitions from {} sources ({} issues)",
+                                (*catalog)->repository.query().totalEntries,
+                                (*catalog)->sourceCount,
+                                (*catalog)->issues.size());
+                            for (const auto& issue : (*catalog)->issues) {
+                                if (issue.entryIndex) {
+                                    logger::warn(
+                                        "SlaveTatsUI: source '{}' entry {} skipped: {}",
+                                        issue.sourceId, *issue.entryIndex, issue.message);
+                                } else {
+                                    logger::warn(
+                                        "SlaveTatsUI: source '{}' skipped: {}",
+                                        issue.sourceId, issue.message);
+                                }
+                            }
+                        }
+                        if (auto* taskInterface = SKSE::GetTaskInterface()) {
+                            taskInterface->AddTask([] {
+                                // Free the one-shot startup catalog scan thread off-thread
+                                // (destroying from inside its own worker thread would self-join).
+                                g_catalogWorker.reset();
+                                logMemoryStats("catalog-loaded");
+                            });
+                        }
+                    });
+            } catch (const std::exception& error) {
+                g_catalogWorker.reset();
+                logger::warn(
+                    "SlaveTatsUI: effective JSON scan aborted without blocking UI: {}",
+                    error.what());
             }
         }
         g_nativeSlotWorkflow.start();
@@ -753,6 +873,11 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse) {
         g_browserCameraCoordinator.setOpen(false);
         if (g_nativeSlotWorkflowRuntime.closeCatalogPreview(false)) {
             g_nativeSlotWorkflowRuntime.pump();
+        }
+        if (g_nativeThumbnailRuntime) {
+            logMemoryStats("browser-close-before");
+            g_nativeThumbnailRuntime->releaseGpuCache();
+            logMemoryStats("browser-close-after");
         }
     });
     nativeMenu.setCloseRequestCallback([] {

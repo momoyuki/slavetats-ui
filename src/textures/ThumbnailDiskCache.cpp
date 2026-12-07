@@ -111,9 +111,11 @@ std::optional<std::vector<std::uint8_t>> ThumbnailDiskCache::loadPath(const std:
     if (error || size == 0 || size > kMaxEntryBytes) return std::nullopt;
     std::ifstream input(path, std::ios::binary);
     if (!input) return std::nullopt;
-    std::vector<std::uint8_t> bytes{
-        std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
-    if (input.bad() || bytes.size() != size) return std::nullopt;
+    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
+    input.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(size));
+    if (!input || input.gcount() != static_cast<std::streamsize>(size)) return std::nullopt;
+    char extra{};
+    if (input.read(&extra, 1) || !input.eof()) return std::nullopt;
     std::filesystem::last_write_time(path, std::filesystem::file_time_type::clock::now(), error);
     return bytes;
 }

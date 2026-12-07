@@ -45,6 +45,7 @@ public:
     [[nodiscard]] const repository::TattooFacets& contextualFacets() const;
     [[nodiscard]] repository::TattooCatalogSnapshot snapshot() const noexcept;
     [[nodiscard]] std::vector<std::string> diskCacheBuildPaths();
+    [[nodiscard]] std::size_t totalTextureCount();
     [[nodiscard]] bool appliedOnly() const noexcept;
     [[nodiscard]] bool favoritesOnly() const noexcept;
     [[nodiscard]] bool recentlyUsedOnly() const noexcept;

@@ -1041,6 +1041,47 @@ void buildHookExceptionsAreContainedByRuntime() {
         "throwing reset hook must not skip clearing source and controller");
 }
 
+void releaseGpuCacheClearsViewsAndSourceWithoutStoppingDiskBuild() {
+    auto source = std::make_unique<FakeTextureSource>();
+    auto* rawSource = source.get();
+    auto sharedTex = std::make_shared<D3D11Texture>(D3D11Texture{
+        .width = 128, .height = 128, .byteSize = 65536});
+    rawSource->cached["a.dds"] = sharedTex;
+    rawSource->cached["b.dds"] = sharedTex;
+
+    std::vector<NativeThumbnailTask> scheduled;
+    NativeThumbnailRuntime runtime(
+        std::move(source),
+        [&](NativeThumbnailTask task) { scheduled.push_back(std::move(task)); },
+        [] { return TextureCacheTimePoint{}; });
+
+    const auto epoch = std::make_shared<int>(1);
+    const std::vector<std::string> visible{"a.dds", "b.dds"};
+    runtime.synchronize(epoch, visible);
+    const auto before = runtime.memoryStats();
+    // Both views point to the exact same D3D11Texture instance, so pinnedStats deduplicates them.
+    expect(before.pinnedViews.entries == 1 && before.pinnedViews.bytes == 65536,
+        "pinned stats should deduplicate shared textures across views");
+
+    runtime.startDiskCacheBuild({"build-1.dds", "build-2.dds"});
+    runtime.pumpDiskCacheBuild();
+    expect(runtime.diskCacheBuildStatus().active && runtime.diskCacheBuildStatus().total == 2,
+        "disk cache build should be active before GPU release");
+
+    runtime.releaseGpuCache();
+    expect(rawSource->clearCount == 1, "releaseGpuCache should clear GPU source cache");
+    expect(runtime.views().empty(), "releaseGpuCache should clear pinned controller views");
+    const auto after = runtime.memoryStats();
+    expect(after.pinnedViews.entries == 0 && after.pinnedViews.bytes == 0,
+        "pinned stats should drop to zero after releaseGpuCache");
+    expect(runtime.diskCacheBuildStatus().active && !runtime.diskCacheBuildStatus().cancelled,
+        "releaseGpuCache must not cancel an active disk cache build");
+
+    scheduled.back()();
+    expect(runtime.diskCacheBuildStatus().completed == 1 && runtime.diskCacheBuildStatus().active,
+        "in-flight build item must still complete after releaseGpuCache");
+}
+
 template <class Test>
 int run(std::string_view name, Test&& test) {
     try {
@@ -1098,5 +1139,7 @@ int main() {
         sanitizeForLogNeutralizesControlCharsSingleQuotesAndCapsLength);
     failures += run("build hook exceptions are contained by runtime",
         buildHookExceptionsAreContainedByRuntime);
+    failures += run("releaseGpuCache clears views and source without stopping disk build",
+        releaseGpuCacheClearsViewsAndSourceWithoutStoppingDiskBuild);
     return failures == 0 ? 0 : 1;
 }

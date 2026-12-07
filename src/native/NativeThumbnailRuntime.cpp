@@ -181,6 +181,23 @@ void NativeThumbnailRuntime::reset() {
     m_source->clear();
 }
 
+void NativeThumbnailRuntime::releaseGpuCache() {
+    {
+        std::scoped_lock lock(m_buildMutex);
+        m_lastPrune.reset();
+    }
+    m_controller.clear();
+    m_source->clear();
+}
+
+NativeThumbnailMemoryStats NativeThumbnailRuntime::memoryStats() const {
+    return NativeThumbnailMemoryStats{
+        .gpuCache = m_source->cacheStats(),
+        .pinnedViews = m_controller.pinnedStats(),
+        .diskCacheBytes = m_source->diskCacheBytes(),
+    };
+}
+
 bool NativeThumbnailRuntime::clearDiskCacheNow() {
     reset();
     return m_source->clearDiskCache();

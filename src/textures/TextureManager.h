@@ -82,6 +82,7 @@ public:
     void clear() noexcept { m_cache.clear(); }
 
     [[nodiscard]] std::size_t size() const noexcept { return m_cache.size(); }
+    [[nodiscard]] TextureCacheStats stats() const noexcept { return m_cache.stats(); }
 
 private:
     [[nodiscard]] static std::string resourceKey(const TextureResource& resource, std::uint64_t revision) {

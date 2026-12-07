@@ -49,6 +49,7 @@ public:
     [[nodiscard]] bool setDiskCacheLimit(std::uintmax_t bytes) override;
     [[nodiscard]] bool prepareDiskCache(std::string_view texturePath) override;
     [[nodiscard]] std::uintmax_t diskCacheBytes() const override;
+    [[nodiscard]] textures::TextureCacheStats cacheStats() const override;
     void setThumbnailMaxSize(std::size_t maxThumbnailSize) override;
     [[nodiscard]] std::size_t thumbnailMaxSize() const noexcept override;
     void reportTiming(std::string_view texturePath, NativeThumbnailTimingStage stage,
@@ -58,7 +59,7 @@ public:
 private:
     bool m_available;
     std::atomic<std::uintmax_t> m_cachedDiskBytes{};
-    std::size_t m_maxThumbnailSize{192};
+    std::atomic<std::size_t> m_maxThumbnailSize{192};
     textures::TextureResolver m_resolver;
     textures::D3D11TextureManager m_manager;
     textures::ThumbnailDiskCache m_revisionCache;
