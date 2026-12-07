@@ -123,7 +123,7 @@ Tattoos	Tattoos
 Refresh	Refresh
 Loading tattoo slots...	Loading tattoo slots...
 Slot %d	Slot %d
-Slot %d - Read Only: managed by another overlay mod	Slot %d - Read Only: managed by another overlay mod
+Slot %d - Read Only: managed by another overlay mod. Thumbnail shows the source image.	Slot %d - Read Only: managed by another overlay mod. Thumbnail shows the source image.
 Slot %d - %s	Slot %d - %s
 Add a tattoo to Slot %d	Add a tattoo to Slot %d
 Loadouts	Loadouts
@@ -186,9 +186,9 @@ Could not save the tattoos per row setting.	Could not save the tattoos per row s
 Thumbnail size	Thumbnail size
 Automatic	Automatic
 Could not save the thumbnail size setting.	Could not save the thumbnail size setting.
-Thumbnail size follows the game resolution and tattoos per row. Choose Automatic, or pick a size from 64 to 512 in 64-pixel steps. Disk cache limit is automatic up to 1024 MiB, or set manually up to 4096 MiB. Use Build Thumbnail Cache to rebuild; Clear Thumbnail Cache resets files.	Thumbnail size follows the game resolution and tattoos per row. Choose Automatic, or pick a size from 64 to 512 in 64-pixel steps. Disk cache limit is automatic up to 1024 MiB, or set manually up to 4096 MiB. Use Build Thumbnail Cache to rebuild; Clear Thumbnail Cache resets files.
-Thumbnail disk cache limit: %u MiB (automatic)	Thumbnail disk cache limit: %u MiB (automatic)
-Could not apply or save the automatic disk cache limit.	Could not apply or save the automatic disk cache limit.
+Thumbnail size follows the game resolution and tattoos per row. Choose Automatic, or pick a size from 64 to 512 in 64-pixel steps. Disk cache limit is automatic up to 1024 MiB, or set manually up to 4096 MiB. Use Build Thumbnail Cache to rebuild; Cancel stops an in-progress build so you can change size; Clear Thumbnail Cache resets files.	Thumbnail size follows the game resolution and tattoos per row. Choose Automatic, or pick a size from 64 to 512 in 64-pixel steps. Disk cache limit is automatic up to 1024 MiB, or set manually up to 4096 MiB. Use Build Thumbnail Cache to rebuild; Cancel stops an in-progress build so you can change size; Clear Thumbnail Cache resets files.
+Thumbnail disk cache limit	Thumbnail disk cache limit
+Applying thumbnail disk cache limit...	Applying thumbnail disk cache limit...
 Could not apply or save the disk cache limit.	Could not apply or save the disk cache limit.
 Could not save the disk cache limit.	Could not save the disk cache limit.
 Opening frame X offset (Left)	Opening frame X offset (Left)
@@ -199,14 +199,24 @@ Initial Pan X (Right)	Initial Pan X (Right)
 Initial Pan Y (Left)	Initial Pan Y (Left)
 Initial Pan Y (Right)	Initial Pan Y (Right)
 Could not save the initial camera Pan.	Could not save the initial camera Pan.
+Reset saved Player views	Reset saved Player views
+Saved Player views cleared. Initial framing applies next opening.	Saved Player views cleared. Initial framing applies next opening.
+Unable to clear saved Player views.	Unable to clear saved Player views.
 Build Thumbnail Cache	Build Thumbnail Cache
 Building Thumbnail Cache: %zu / %zu	Building Thumbnail Cache: %zu / %zu
 Please keep this menu open until the build is complete.	Please keep this menu open until the build is complete.
+Cancel Thumbnail Cache Build	Cancel Thumbnail Cache Build
+Thumbnail Cache build cancelled: %zu / %zu	Thumbnail Cache build cancelled: %zu / %zu
+Size and cache controls are unlocked. Build again after changing settings.	Size and cache controls are unlocked. Build again after changing settings.
 Thumbnail Cache ready. You can open the Tattoo Browser.	Thumbnail Cache ready. You can open the Tattoo Browser.
 Thumbnail Cache build complete: %zu / %zu (%zu failed)	Thumbnail Cache build complete: %zu / %zu (%zu failed)
 No tattoo textures found. Thumbnail Cache was not built.	No tattoo textures found. Thumbnail Cache was not built.
-Thumbnail Cache: %.1f MiB used	Thumbnail Cache: %.1f MiB used
+Thumbnail Cache: %.1f / %u MiB used	Thumbnail Cache: %.1f / %u MiB used
 Clear Thumbnail Cache	Clear Thumbnail Cache
+Clear Thumbnail Cache?	Clear Thumbnail Cache?
+Remove all cached thumbnail files from disk and clear in-memory thumbnails? Source tattoos are not deleted.	Remove all cached thumbnail files from disk and clear in-memory thumbnails? Source tattoos are not deleted.
+Clear Cache	Clear Cache
+Keep Cache	Keep Cache
 Clearing thumbnail cache...	Clearing thumbnail cache...
 Could not clear the thumbnail cache.	Could not clear the thumbnail cache.
 Thumbnail cache cleared.	Thumbnail cache cleared.
@@ -229,6 +239,7 @@ Target: %s	Target: %s
 Filters	Filters
 Thumbnail BG: Black	Thumbnail BG: Black
 Thumbnail BG: White	Thumbnail BG: White
+Could not save the thumbnail background.	Could not save the thumbnail background.
 %zu tattoos	%zu tattoos
 All sections	All sections
 All sources	All sources

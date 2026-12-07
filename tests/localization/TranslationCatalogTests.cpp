@@ -52,6 +52,10 @@ int main(int argc, char** argv) {
             for (auto language : {Language::chinese, Language::korean, Language::japanese}) {
                 expect(std::string(shipped.text(language, "Save")) != "Save", "shipped Save translated");
                 expect(std::string(shipped.text(language, "Open Tattoo Browser")) != "Open Tattoo Browser", "launcher translated");
+                expect(std::string(shipped.text(language, "Clear Thumbnail Cache?")) != "Clear Thumbnail Cache?", "clear cache modal title translated");
+                expect(std::string(shipped.text(language, "Cancel Thumbnail Cache Build")) != "Cancel Thumbnail Cache Build", "cancel build button translated");
+                expect(std::string(shipped.text(language, "Thumbnail Cache: %.1f / %u MiB used")) != "Thumbnail Cache: %.1f / %u MiB used", "cache usage line translated");
+                expect(std::string(shipped.text(language, "Reset saved Player views")) != "Reset saved Player views", "reset views button translated");
             }
         }
         std::filesystem::remove_all(dir);

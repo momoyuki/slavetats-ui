@@ -123,7 +123,7 @@ Tattoos	문신
 Refresh	새로고침
 Loading tattoo slots...	문신 슬롯 로드 중...
 Slot %d	슬롯 %d
-Slot %d - Read Only: managed by another overlay mod	슬롯 %d - 읽기 전용: 다른 오버레이 모드에서 관리 중
+Slot %d - Read Only: managed by another overlay mod. Thumbnail shows the source image.	슬롯 %d - 읽기 전용: 다른 오버레이 모드에서 관리 중입니다. 썸네일은 원본 이미지를 표시합니다.
 Slot %d - %s	슬롯 %d - %s
 Add a tattoo to Slot %d	슬롯 %d에 문신 추가
 Loadouts	프리셋
@@ -186,9 +186,9 @@ Could not save the tattoos per row setting.	행당 타투 수 설정을 저장�
 Thumbnail size	썸네일 크기
 Automatic	자동
 Could not save the thumbnail size setting.	썸네일 크기 설정을 저장하지 못했습니다.
-Thumbnail size follows the game resolution and tattoos per row. Choose Automatic, or pick a size from 64 to 512 in 64-pixel steps. Disk cache limit is automatic up to 1024 MiB, or set manually up to 4096 MiB. Use Build Thumbnail Cache to rebuild; Clear Thumbnail Cache resets files.	썸네일 크기는 게임 해상도와 행당 타투 수를 따릅니다. 자동 또는 64~512를 64 단위로 선택할 수 있습니다. 디스크 캐시 한도는 자동 최대 1024MiB, 수동 최대 4096MiB입니다. 재생성은 빌드, 초기화는 비우기를 사용합니다.
-Thumbnail disk cache limit: %u MiB (automatic)	썸네일 디스크 캐시 한도: %u MiB (자동)
-Could not apply or save the automatic disk cache limit.	자동 디스크 캐시 한도를 적용하거나 저장하지 못했습니다.
+Thumbnail size follows the game resolution and tattoos per row. Choose Automatic, or pick a size from 64 to 512 in 64-pixel steps. Disk cache limit is automatic up to 1024 MiB, or set manually up to 4096 MiB. Use Build Thumbnail Cache to rebuild; Cancel stops an in-progress build so you can change size; Clear Thumbnail Cache resets files.	썸네일 크기는 게임 해상도와 행당 타투 수를 따릅니다. 자동 또는 64~512를 64 단위로 선택할 수 있습니다. 디스크 캐시 한도는 자동 최대 1024MiB, 수동 최대 4096MiB입니다. 재생성은 만들기, 진행 중 중단은 취소로 크기 변경이 가능하며 초기화는 비우기를 사용합니다.
+Thumbnail disk cache limit	썸네일 디스크 캐시 한도
+Applying thumbnail disk cache limit...	썸네일 디스크 캐시 한도 적용 중...
 Could not apply or save the disk cache limit.	디스크 캐시 한도를 적용하거나 저장하지 못했습니다.
 Could not save the disk cache limit.	디스크 캐시 한도를 저장하지 못했습니다.
 Opening frame X offset (Left)	시작 화면 X 오프셋 (왼쪽)
@@ -199,14 +199,24 @@ Initial Pan X (Right)	초기 이동 X (오른쪽)
 Initial Pan Y (Left)	초기 이동 Y (왼쪽)
 Initial Pan Y (Right)	초기 이동 Y (오른쪽)
 Could not save the initial camera Pan.	초기 카메라 이동 값을 저장하지 못했습니다.
+Reset saved Player views	저장된 플레이어 시점 초기화
+Saved Player views cleared. Initial framing applies next opening.	저장된 플레이어 시점을 지웠습니다. 다음에 열 때 초기 구도가 적용됩니다.
+Unable to clear saved Player views.	저장된 플레이어 시점을 지우지 못했습니다.
 Build Thumbnail Cache	썸네일 캐시 만들기
 Building Thumbnail Cache: %zu / %zu	썸네일 캐시 생성 중: %zu / %zu
 Please keep this menu open until the build is complete.	생성이 끝날 때까지 메뉴를 열어 두세요.
+Cancel Thumbnail Cache Build	썸네일 캐시 생성 취소
+Thumbnail Cache build cancelled: %zu / %zu	썸네일 캐시 생성이 취소되었습니다: %zu / %zu
+Size and cache controls are unlocked. Build again after changing settings.	크기 및 캐시 설정 잠금이 해제되었습니다. 설정을 변경한 뒤 다시 생성하세요.
 Thumbnail Cache ready. You can open the Tattoo Browser.	썸네일 캐시가 준비되었습니다. 문신 브라우저를 열 수 있습니다.
 Thumbnail Cache build complete: %zu / %zu (%zu failed)	썸네일 캐시 생성 완료: %zu / %zu (실패 %zu)
 No tattoo textures found. Thumbnail Cache was not built.	문신 텍스처가 없어 썸네일 캐시를 만들지 않았습니다.
-Thumbnail Cache: %.1f MiB used	썸네일 캐시: %.1f MiB 사용 중
+Thumbnail Cache: %.1f / %u MiB used	썸네일 캐시: %.1f / %u MiB 사용 중
 Clear Thumbnail Cache	썸네일 캐시 비우기
+Clear Thumbnail Cache?	썸네일 캐시를 비울까요?
+Remove all cached thumbnail files from disk and clear in-memory thumbnails? Source tattoos are not deleted.	디스크에 캐시된 썸네일 파일을 모두 삭제하고 메모리 내 썸네일을 비울까요? 원본 문신 파일은 삭제되지 않습니다.
+Clear Cache	캐시 비우기
+Keep Cache	캐시 유지
 Clearing thumbnail cache...	썸네일 캐시 비우는 중...
 Could not clear the thumbnail cache.	썸네일 캐시를 비우지 못했습니다.
 Thumbnail cache cleared.	썸네일 캐시를 비웠습니다.
@@ -229,6 +239,7 @@ Target: %s	대상: %s
 Filters	필터
 Thumbnail BG: Black	썸네일 배경: 검정
 Thumbnail BG: White	썸네일 배경: 흰색
+Could not save the thumbnail background.	썸네일 배경을 저장하지 못했습니다.
 %zu tattoos	문신 %zu개
 All sections	모든 섹션
 All sources	모든 소스
