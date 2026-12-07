@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 message("Using toolchain file ${CMAKE_TOOLCHAIN_FILE}.")
 
-project(SlaveTatsUI VERSION 1.8.0 DESCRIPTION "Native SlaveTats UI plugin" LANGUAGES CXX)
+project(SlaveTatsUI VERSION 1.9.0 DESCRIPTION "Native SlaveTats UI plugin" LANGUAGES CXX)
 find_package(Git QUIET)
 set(SLAVETATSUI_GIT_REVISION "unknown")
 if(Git_FOUND)

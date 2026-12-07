@@ -8,9 +8,9 @@ documented separately in [DEPLOY.md](DEPLOY.md).
 SlaveTats UI follows Semantic Versioning. Source files contain
 `MAJOR.MINOR.PATCH`; Git tags add the leading `v` and any pre-release suffix.
 
-The current base version in source is `1.8.0`. The `v1.8.0-beta.1`,
-`v1.8.0-beta.2`, and `v1.8.0` tags are already published. Before tagging the
-next release, bump the version past `1.8.0` in both `CMakeLists.txt` and
+The current base version in source is `1.9.0`. The `v1.8.0-beta.1`,
+`v1.8.0-beta.2`, and `v1.8.0` tags are already published. Before tagging a new
+minor or patch line past `1.9.0`, bump the version in both `CMakeLists.txt` and
 `vcpkg.json` — increment PATCH for compatible fixes or MINOR for compatible
 features, and append a pre-release suffix (for example `-beta.1`) when
 publishing a pre-release build.

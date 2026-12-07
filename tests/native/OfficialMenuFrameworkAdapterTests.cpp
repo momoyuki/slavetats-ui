@@ -927,8 +927,10 @@ void editAppearanceLayoutHidesEmptyMetadataAndUsesExpandedRanges() {
 
 void launcherShowsBuiltModVersion() {
     const std::string label(stui::native::launcherModVersionLabel());
-    expect(std::regex_match(label,
-            std::regex(R"(SlaveTats UI v1\.8\.0 \([0-9a-f]{7}(-dirty)?\))")),
+    const std::string expectedPrefix = std::string("SlaveTats UI v") + SLAVETATSUI_VERSION + " (";
+    expect(label.starts_with(expectedPrefix) &&
+            std::regex_match(label.substr(expectedPrefix.size()),
+                std::regex(R"([0-9a-f]{7}(-dirty)?\))")),
         "expected launcher version and short Git commit hash with optional dirty marker");
 }
 
