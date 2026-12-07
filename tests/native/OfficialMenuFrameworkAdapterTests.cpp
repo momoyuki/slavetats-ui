@@ -1990,6 +1990,29 @@ int main() {
                     invalid.minWidth == 440.0F && invalid.maxHeight == 360.0F,
                 "expected confirmation modal layout to fall back safely on non-positive or NaN viewport");
         }
+        {
+            const auto desktop = stui::native::calculateAssetAuditModalLayout(
+                {0.0F, 0.0F}, {1920.0F, 1080.0F});
+            expect(desktop.center.x == 960.0F && desktop.center.y == 540.0F &&
+                    desktop.size.width == 1200.0F && desktop.size.height <= 820.0F &&
+                    desktop.listHeight >= 140.0F,
+                "expected asset audit modal to size cleanly on 1080p desktop");
+            const auto narrow = stui::native::calculateAssetAuditModalLayout(
+                {0.0F, 0.0F}, {500.0F, 360.0F});
+            expect(narrow.size.width <= 460.0F && narrow.size.height <= 320.0F,
+                "expected asset audit modal to stay inside small viewports");
+            const auto fallback = stui::native::calculateAssetAuditModalLayout(
+                {std::numeric_limits<float>::quiet_NaN(), 0.0F}, {0.0F, -1.0F});
+            expect(fallback.center.x == 960.0F && fallback.center.y == 540.0F &&
+                    fallback.size.width == 1200.0F,
+                "expected asset audit modal to fall back safely on invalid viewport");
+            expect(stui::native::assetAuditMatchesFilter("", "a.json", "Alpha"),
+                "empty filter should match every audit entry");
+            expect(stui::native::assetAuditMatchesFilter("JURI", "cosplay.json", "Juri Body", "juri/body.dds"),
+                "filter should match case-insensitively across source, name, and path");
+            expect(!stui::native::assetAuditMatchesFilter("nomatch", "cosplay.json", "Juri Body", "juri/body.dds"),
+                "non-matching filter should reject entry");
+        }
         std::cout << "PASS null snapshot model has safe empty page without ImGui\n";
     } catch (const std::exception& error) {
         std::cerr << "FAIL " << error.what() << '\n';

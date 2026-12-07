@@ -69,6 +69,7 @@ struct LoadoutContentLayout {
 [[nodiscard]] LoadoutContentLayout calculateLoadoutContentLayout(float availableHeight, float footerHeight) noexcept;
 
 class NativeThumbnailRuntime;
+class NativeAssetAuditRuntime;
 [[nodiscard]] std::string_view launcherModVersionLabel() noexcept;
 class NativeSlotWorkflowModel;
 class NativeSlotWorkflowRuntime;
@@ -150,6 +151,21 @@ struct ConfirmationModalLayout {
 
 [[nodiscard]] ConfirmationModalLayout calculateConfirmationModalLayout(
     MenuPosition viewportPosition, MenuSize viewportSize) noexcept;
+
+struct AssetAuditModalLayout {
+    MenuPosition center{};
+    MenuSize size{};
+    float listHeight{};
+};
+
+[[nodiscard]] AssetAuditModalLayout calculateAssetAuditModalLayout(
+    MenuPosition viewportPosition, MenuSize viewportSize) noexcept;
+
+[[nodiscard]] bool assetAuditMatchesFilter(
+    std::string_view query,
+    std::string_view primary,
+    std::string_view secondary = {},
+    std::string_view tertiary = {}) noexcept;
 
 [[nodiscard]] FoundationLayout calculateBrowserCameraControlFrame(
     MenuPosition viewportPosition, MenuSize viewportSize, runtime::MenuSide side) noexcept;
@@ -645,7 +661,8 @@ public:
         runtime::TattoosPerRowSetting* tattoosPerRow = nullptr,
         runtime::ThumbnailTierSetting* thumbnailTier = nullptr,
         runtime::LivePreviewSetting* livePreview = nullptr,
-        NativeSlotWorkflowRuntime* slotRuntime = nullptr);
+        NativeSlotWorkflowRuntime* slotRuntime = nullptr,
+        NativeAssetAuditRuntime* assetAudit = nullptr);
     static void renderFoundation(
         NativeSlotWorkflowModel& workflow,
         NativeSlotWorkflowRuntime& slotRuntime,

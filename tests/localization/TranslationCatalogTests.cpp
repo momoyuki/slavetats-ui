@@ -56,6 +56,8 @@ int main(int argc, char** argv) {
                 expect(std::string(shipped.text(language, "Cancel Thumbnail Cache Build")) != "Cancel Thumbnail Cache Build", "cancel build button translated");
                 expect(std::string(shipped.text(language, "Thumbnail Cache: %.1f / %u MiB used")) != "Thumbnail Cache: %.1f / %u MiB used", "cache usage line translated");
                 expect(std::string(shipped.text(language, "Reset saved Player views")) != "Reset saved Player views", "reset views button translated");
+                expect(std::string(shipped.text(language, "Verify Tattoo Packs (JSON & DDS)")) != "Verify Tattoo Packs (JSON & DDS)", "verify tattoo packs button translated");
+                expect(std::string(shipped.text(language, "Report saved: SlaveTatsUI-AssetAudit.txt")) != "Report saved: SlaveTatsUI-AssetAudit.txt", "audit report saved notice translated");
             }
         }
         std::filesystem::remove_all(dir);
