@@ -289,6 +289,11 @@ std::vector<std::string> NativeCatalogBrowserModel::diskCacheBuildPaths() {
     return paths;
 }
 
+std::size_t NativeCatalogBrowserModel::totalTextureCount() {
+    refresh();
+    return m_snapshot ? m_snapshot->repository.size() : 0;
+}
+
 bool NativeCatalogBrowserModel::appliedOnly() const noexcept {
     return m_appliedOnly;
 }

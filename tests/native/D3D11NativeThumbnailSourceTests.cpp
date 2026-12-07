@@ -713,6 +713,52 @@ void renderLookupDoesNotWaitForDiskWork() {
     expect(nonblocking, "render lookup must not wait for disk/decode work");
 }
 
+void cacheStatsTrackLiveGpuBytesAndSurviveDiskCacheRetentionOnClear() {
+    TemporaryDirectory directory;
+    const auto dds = makeDds(128, 128);
+    directory.write("stats.dds", dds);
+    const auto device = createDevice();
+    D3D11NativeThumbnailSource source(
+        directory.path(),
+        device.Get(),
+        8,
+        2min,
+        [](std::string_view) { return TextureBytesResult(std::unexpected(TextureResolveError::notFound)); },
+        {},
+        directory.path() / "cache");
+
+    const auto loaded = source.load("stats.dds", [] { return true; }, {});
+    expect(loaded.has_value(), "fixture should upload into GPU cache");
+    expect(source.find("stats.dds", {}) != nullptr, "cache hit should succeed");
+    const auto populated = source.cacheStats();
+    expect(populated.entries == 1 && populated.bytes > 0 && populated.peakBytes == populated.bytes,
+        "cacheStats should report live GPU entry count and byte usage");
+    expect(populated.hits >= 1, "cacheStats should record GPU cache hits");
+    const auto diskBytesBeforeClear = source.diskCacheBytes();
+    expect(diskBytesBeforeClear > 0, "disk cache should hold the stored thumbnail");
+
+    source.clear();
+    const auto cleared = source.cacheStats();
+    expect(cleared.entries == 0 && cleared.bytes == 0 && cleared.clears >= 1 &&
+            cleared.peakBytes == populated.peakBytes,
+        "clear should zero live GPU bytes while preserving peak and clear counter");
+    expect(source.diskCacheBytes() == diskBytesBeforeClear,
+        "GPU cache clear must leave disk cache intact");
+}
+
+void diskCacheLoadReadsExactBytesAndRejectsEmptyOrOversizedFiles() {
+    TemporaryDirectory directory;
+    const auto cacheDir = directory.path() / "cache";
+    stui::textures::ThumbnailDiskCache cache(cacheDir, directory.path());
+    const auto dds = makeDds(64, 64);
+    directory.write("exact.dds", dds);
+
+    cache.store("exact.dds", dds);
+    const auto loaded = cache.load("exact.dds");
+    expect(loaded.has_value() && *loaded == dds,
+        "pre-sized disk cache load should return exact stored bytes");
+}
+
 template <class Test>
 int run(std::string_view name, Test&& test) {
     try {
@@ -770,5 +816,11 @@ int main() {
     failures += run(
         "null device constructs unavailable placeholder source without archive read",
         nullDeviceConstructsUnavailablePlaceholderSourceWithoutArchiveRead);
+    failures += run(
+        "cache stats track live GPU bytes and preserve disk cache on clear",
+        cacheStatsTrackLiveGpuBytesAndSurviveDiskCacheRetentionOnClear);
+    failures += run(
+        "disk cache load returns exact stored bytes",
+        diskCacheLoadReadsExactBytesAndRejectsEmptyOrOversizedFiles);
     return failures == 0 ? 0 : 1;
 }

@@ -71,6 +71,7 @@ public:
     explicit TattooRepository(std::vector<TattooDefinition> definitions);
 
     [[nodiscard]] TattooPage query(const TattooFilter& filter = {}) const;
+    [[nodiscard]] std::size_t size() const noexcept { return m_entries.size(); }
     [[nodiscard]] std::optional<TattooDefinition> findUniqueAppliedDefinition(
         std::string_view domain, std::string_view section, std::string_view name,
         std::string_view area, std::string_view texturePath) const;

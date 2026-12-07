@@ -1,6 +1,7 @@
 #include "native/NativeThumbnailController.h"
 
 #include <algorithm>
+#include <limits>
 #include <ranges>
 #include <utility>
 
@@ -282,6 +283,25 @@ void NativeThumbnailController::retryDeviceUnavailable() {
 std::vector<NativeThumbnailView> NativeThumbnailController::views() const {
     std::scoped_lock lock(m_mutex);
     return m_views;
+}
+
+NativeThumbnailPinnedStats NativeThumbnailController::pinnedStats() const {
+    std::scoped_lock lock(m_mutex);
+    NativeThumbnailPinnedStats stats{};
+    std::unordered_set<const textures::D3D11Texture*> seen;
+    seen.reserve(m_views.size());
+    for (const auto& view : m_views) {
+        if (!view.texture) continue;
+        if (!seen.insert(view.texture.get()).second) continue;
+        ++stats.entries;
+        const auto textureBytes = view.texture->byteSize;
+        if (textureBytes > std::numeric_limits<std::size_t>::max() - stats.bytes) {
+            stats.bytes = std::numeric_limits<std::size_t>::max();
+        } else {
+            stats.bytes += textureBytes;
+        }
+    }
+    return stats;
 }
 
 void NativeThumbnailController::clear() {

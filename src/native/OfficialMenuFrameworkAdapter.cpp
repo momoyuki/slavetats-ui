@@ -3219,7 +3219,7 @@ bool OfficialMenuFrameworkAdapter::renderLauncher(
     static std::size_t lastAppliedTextureCount = static_cast<std::size_t>(-1);
     static bool textureCountKnown = false;
     auto refreshTextureCount = [&] {
-        cachedTextureCount = catalog.diskCacheBuildPaths().size();
+        cachedTextureCount = catalog.totalTextureCount();
         textureCountKnown = true;
         return cachedTextureCount;
     };
@@ -3586,7 +3586,7 @@ void OfficialMenuFrameworkAdapter::renderFoundation(
     // Recompute tier/limit when the browser appears — not every frame.
     // Never clear or rebuild the disk cache here; Build and scroll preload own that.
     if (ImGuiMCP::IsWindowAppearing()) {
-        const auto textureCount = model.diskCacheBuildPaths().size();
+        const auto textureCount = model.totalTextureCount();
         (void)resolveAndApplyThumbnailTier(
             thumbnails, cacheSetting, thumbnailTier, tattoosPerRow, textureCount,
             layout.size.width, layout.size.height);

@@ -58,6 +58,7 @@ public:
     [[nodiscard]] virtual bool clearDiskCache() { return false; }
     [[nodiscard]] virtual bool prepareDiskCache(std::string_view) { return false; }
     [[nodiscard]] virtual std::uintmax_t diskCacheBytes() const { return 0; }
+    [[nodiscard]] virtual textures::TextureCacheStats cacheStats() const { return {}; }
     virtual void setThumbnailMaxSize(std::size_t) {}
     [[nodiscard]] virtual std::size_t thumbnailMaxSize() const noexcept { return 192; }
     // Forwards prepare/build timings that originate outside the source (e.g. queue wait).
@@ -97,6 +98,12 @@ enum class ThumbnailCacheClearState {
     failed,
 };
 
+struct NativeThumbnailMemoryStats {
+    textures::TextureCacheStats gpuCache;
+    NativeThumbnailPinnedStats pinnedViews;
+    std::uintmax_t diskCacheBytes{};
+};
+
 class NativeThumbnailRuntime {
 public:
     NativeThumbnailRuntime(
@@ -117,6 +124,10 @@ public:
     void pump();
     [[nodiscard]] std::vector<NativeThumbnailView> views() const;
     void reset();
+    // Releases GPU-resident thumbnails and pinned controller views without
+    // cancelling an active disk-cache build or deleting disk cache files.
+    void releaseGpuCache();
+    [[nodiscard]] NativeThumbnailMemoryStats memoryStats() const;
     [[nodiscard]] bool requestDiskCacheLimit(
         std::uint32_t limitMiB, std::function<bool(std::uint32_t)> persist = {});
     [[nodiscard]] ThumbnailCacheClearState diskCacheLimitState() const;

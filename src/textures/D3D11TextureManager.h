@@ -45,6 +45,7 @@ public:
     void setMaxThumbnailSize(std::size_t maxThumbnailSize) noexcept;
     [[nodiscard]] std::size_t maxThumbnailSize() const noexcept;
     [[nodiscard]] std::size_t size() const noexcept;
+    [[nodiscard]] TextureCacheStats stats() const noexcept;
 
 private:
     std::shared_ptr<ID3D11Device> m_device;

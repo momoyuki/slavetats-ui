@@ -84,4 +84,8 @@ std::size_t D3D11TextureManager::size() const noexcept {
     return m_textures.size();
 }
 
+TextureCacheStats D3D11TextureManager::stats() const noexcept {
+    return m_textures.stats();
+}
+
 }  // namespace stui::textures

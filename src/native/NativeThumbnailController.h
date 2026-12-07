@@ -51,6 +51,11 @@ struct NativeThumbnailView {
     std::optional<core::TextureResource> resource;
 };
 
+struct NativeThumbnailPinnedStats {
+    std::size_t entries{};
+    std::size_t bytes{};
+};
+
 using NativeThumbnailCacheLookup =
     std::function<std::shared_ptr<textures::D3D11Texture>(std::string_view)>;
 using NativeThumbnailEpoch = std::shared_ptr<const void>;
@@ -71,6 +76,7 @@ public:
     void complete(NativeThumbnailRequest request, NativeThumbnailLoadResult result);
     void retryDeviceUnavailable();
     [[nodiscard]] std::vector<NativeThumbnailView> views() const;
+    [[nodiscard]] NativeThumbnailPinnedStats pinnedStats() const;
     void clear();
     [[nodiscard]] static std::string canonicalizeTexturePath(std::string_view texturePath);
 
