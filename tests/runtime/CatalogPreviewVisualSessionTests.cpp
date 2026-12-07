@@ -113,7 +113,15 @@ void rejectsInvalidPackTextureBeforeWriting() {
     auto invalid = candidate();
     invalid.texturePath = "..\\outside.dds";
     expect(!session.paint(context, invalid), "invalid pack path must be rejected");
+    expect(session.lastFailureReason() == "invalid-path(diffuse)",
+        "invalid diffuse path should record exact failure reason");
     expect(fake.writes == 0, "invalid pack path must not change the Actor");
+
+    auto invalidBump = candidate();
+    invalidBump.bump = "/leading_slash.dds";
+    expect(!session.paint(context, invalidBump), "invalid bump path must be rejected");
+    expect(session.lastFailureReason() == "invalid-path(bump)",
+        "invalid bump path should record exact failure reason");
 }
 
 void rejectsRebuiltMaterialBeforeWriting() {
@@ -124,6 +132,8 @@ void rejectsRebuiltMaterialBeforeWriting() {
     fake.target.material = 99;
 
     expect(!session.paint(context, candidate()), "paint should reject a replaced material");
+    expect(session.lastFailureReason() == "target-changed",
+        "replaced material should report target-changed reason");
     expect(fake.writes == 0, "replaced material must not be written");
 }
 
@@ -186,6 +196,8 @@ void failedReadbackLeavesRestoreObligation() {
     corruptReadback = true;
 
     expect(!session.paint(context, candidate()), "mismatched readback should fail paint");
+    expect(session.lastFailureReason().find("readback-mismatch(alpha:") == 0,
+        "readback mismatch should name the mismatched field");
     expect(session.restorePending(), "a failed paint must retain cleanup obligation");
     corruptReadback = false;
     expect(session.restore(context), "restore should remain retryable");
@@ -211,6 +223,8 @@ void partialWriteFailureKeepsRestoreRetryable() {
     const CatalogPreviewVisualContext context{0x14, 14, TattooArea::body, 0};
     expect(session.begin(context), "begin should capture the original material");
     expect(!session.paint(context, candidate()), "partial write should fail paint");
+    expect(session.lastFailureReason() == "write-failed",
+        "write failure should record write-failed reason");
     expect(fake.values != original && session.restorePending(),
         "partial write must retain a restore obligation");
     expect(!session.restore(context) && session.restorePending(),
@@ -238,6 +252,35 @@ void clearRestoresWithoutEndingSession() {
     expect(!session.paint(context, candidate()), "ended session must reject later paint");
 }
 
+void matteCandidateClampsPreviewGlossinessToSkeeFloor() {
+    FakeVisual fake;
+    const auto original = fake.values;
+    auto bindings = fake.bindings();
+    // Simulate SKEE / BSLightingShaderMaterial clamping glossiness < 1.0 to 1.0.
+    bindings.write = [&fake](const CatalogPreviewVisualTarget&,
+                         const CatalogPreviewVisualSnapshot& value) {
+        ++fake.writes;
+        fake.values = value;
+        if (fake.values.glossiness < 1.0F) fake.values.glossiness = 1.0F;
+        return true;
+    };
+    CatalogPreviewVisualSession session(std::move(bindings));
+    const CatalogPreviewVisualContext context{0x14, 15, TattooArea::body, 4};
+    auto matte = candidate();
+    matte.glossiness = 0.0F;
+    matte.specularStrength = 0.0F;
+
+    expect(session.begin(context), "begin should capture original material");
+    expect(session.paint(context, matte),
+        "matte candidate with glossiness=0 must pass SKEE readback verification");
+    expect(fake.values.glossiness == 1.0F && fake.writes == 1,
+        "preview write should normalize glossiness to SKEE floor 1.0");
+    expect(session.paint(context, matte) && fake.writes == 1,
+        "subsequent poll of unchanged matte preview must skip redundant write");
+    expect(session.restore(context) && fake.values == original,
+        "restore must still return exact original glossiness");
+}
+
 }  // namespace
 
 int main() {
@@ -251,5 +294,6 @@ int main() {
     failedReadbackLeavesRestoreObligation();
     partialWriteFailureKeepsRestoreRetryable();
     clearRestoresWithoutEndingSession();
+    matteCandidateClampsPreviewGlossinessToSkeeFloor();
     std::cout << "CatalogPreviewVisualSessionTests passed\n";
 }

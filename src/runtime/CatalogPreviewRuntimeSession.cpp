@@ -102,8 +102,14 @@ core::CatalogPreviewPaintResult CatalogPreviewRuntimeSession::paint(
         ? m_visual->paint(visualContext(request.context), *request.candidate)
         : m_visual->clear(visualContext(request.context));
     if (!painted) {
-        return std::unexpected(previewError(core::ServiceErrorCode::previewFailed,
-            "Catalog preview paint failed"));
+        const auto reason = m_visual->lastFailureReason();
+        std::string message = "Catalog preview paint failed";
+        if (!reason.empty()) {
+            message += ": ";
+            message += reason;
+        }
+        return std::unexpected(core::ServiceError{
+            core::ServiceErrorCode::previewFailed, std::move(message)});
     }
     return core::CatalogPreviewPaintSuccess{};
 }

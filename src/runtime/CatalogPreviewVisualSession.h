@@ -64,6 +64,7 @@ public:
     [[nodiscard]] bool clear(const CatalogPreviewVisualContext& context);
     [[nodiscard]] bool targetStillStable(const CatalogPreviewVisualContext& context) const;
     [[nodiscard]] bool restorePending() const noexcept;
+    [[nodiscard]] std::string_view lastFailureReason() const noexcept;
     void invalidate() noexcept;
 
 private:
@@ -76,6 +77,7 @@ private:
     std::optional<CatalogPreviewVisualTarget> m_target;
     std::optional<CatalogPreviewVisualSnapshot> m_original;
     bool m_restorePending{};
+    std::string m_lastFailureReason;
 };
 
 }  // namespace stui::runtime
