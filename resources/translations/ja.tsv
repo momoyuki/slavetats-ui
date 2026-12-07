@@ -123,7 +123,7 @@ Tattoos	タトゥー
 Refresh	更新
 Loading tattoo slots...	タトゥースロットを読み込み中...
 Slot %d	スロット %d
-Slot %d - Read Only: managed by another overlay mod	スロット %d - 読み取り専用: 別のオーバーレイMODが管理中
+Slot %d - Read Only: managed by another overlay mod. Thumbnail shows the source image.	スロット %d - 読み取り専用: 別のオーバーレイMODが管理中。サムネイルは元画像を表示しています。
 Slot %d - %s	スロット %d - %s
 Add a tattoo to Slot %d	スロット %d にタトゥーを追加
 Loadouts	構成
@@ -186,9 +186,9 @@ Could not save the tattoos per row setting.	1行あたりのタトゥー数の�
 Thumbnail size	サムネイルサイズ
 Automatic	自動
 Could not save the thumbnail size setting.	サムネイルサイズの設定を保存できませんでした。
-Thumbnail size follows the game resolution and tattoos per row. Choose Automatic, or pick a size from 64 to 512 in 64-pixel steps. Disk cache limit is automatic up to 1024 MiB, or set manually up to 4096 MiB. Use Build Thumbnail Cache to rebuild; Clear Thumbnail Cache resets files.	サムネイルサイズはゲーム解像度と1行あたりの枚数に追従します。自動、または64〜512を64刻みで指定できます。ディスクキャッシュ上限は自動で最大1024MiB、手動では最大4096MiBです。再構築はビルド、リセットは消去を使います。
-Thumbnail disk cache limit: %u MiB (automatic)	サムネイルディスクキャッシュ上限: %u MiB（自動）
-Could not apply or save the automatic disk cache limit.	自動ディスクキャッシュ上限を適用または保存できませんでした。
+Thumbnail size follows the game resolution and tattoos per row. Choose Automatic, or pick a size from 64 to 512 in 64-pixel steps. Disk cache limit is automatic up to 1024 MiB, or set manually up to 4096 MiB. Use Build Thumbnail Cache to rebuild; Cancel stops an in-progress build so you can change size; Clear Thumbnail Cache resets files.	サムネイルサイズはゲーム解像度と1行あたりの枚数に追従します。自動、または64〜512を64刻みで指定できます。ディスクキャッシュ上限は自動で最大1024MiB、手動では最大4096MiBです。再構築は作成、進行中の中止はキャンセルでサイズ変更可能になり、リセットは消去を使います。
+Thumbnail disk cache limit	サムネイルディスクキャッシュ上限
+Applying thumbnail disk cache limit...	サムネイルディスクキャッシュ上限を適用中...
 Could not apply or save the disk cache limit.	ディスクキャッシュ上限を適用または保存できませんでした。
 Could not save the disk cache limit.	ディスクキャッシュ上限を保存できませんでした。
 Opening frame X offset (Left)	開始時の画面Xオフセット（左）
@@ -199,14 +199,24 @@ Initial Pan X (Right)	初期パンX（右）
 Initial Pan Y (Left)	初期パンY（左）
 Initial Pan Y (Right)	初期パンY（右）
 Could not save the initial camera Pan.	初期カメラのパンを保存できませんでした。
+Reset saved Player views	保存済みのプレイヤー視点をリセット
+Saved Player views cleared. Initial framing applies next opening.	保存済みのプレイヤー視点を消去しました。次回起動時から初期フレーミングが適用されます。
+Unable to clear saved Player views.	保存済みのプレイヤー視点を消去できませんでした。
 Build Thumbnail Cache	サムネイルキャッシュを作成
 Building Thumbnail Cache: %zu / %zu	サムネイルキャッシュを作成中: %zu / %zu
 Please keep this menu open until the build is complete.	作成が完了するまでメニューを開いたままにしてください。
+Cancel Thumbnail Cache Build	サムネイルキャッシュ作成を中止
+Thumbnail Cache build cancelled: %zu / %zu	サムネイルキャッシュ作成を中止しました: %zu / %zu
+Size and cache controls are unlocked. Build again after changing settings.	サイズとキャッシュの設定ロックを解除しました。設定変更後に再度作成してください。
 Thumbnail Cache ready. You can open the Tattoo Browser.	サムネイルキャッシュの準備ができました。タトゥーブラウザーを開けます。
 Thumbnail Cache build complete: %zu / %zu (%zu failed)	サムネイルキャッシュの作成完了: %zu / %zu（失敗 %zu）
 No tattoo textures found. Thumbnail Cache was not built.	タトゥーテクスチャが見つからないため、キャッシュを作成しませんでした。
-Thumbnail Cache: %.1f MiB used	サムネイルキャッシュ: %.1f MiB 使用中
+Thumbnail Cache: %.1f / %u MiB used	サムネイルキャッシュ: %.1f / %u MiB 使用中
 Clear Thumbnail Cache	サムネイルキャッシュを消去
+Clear Thumbnail Cache?	サムネイルキャッシュを消去しますか？
+Remove all cached thumbnail files from disk and clear in-memory thumbnails? Source tattoos are not deleted.	ディスク上のキャッシュ済みサムネイルをすべて削除し、メモリ内のサムネイルを消去しますか？元のタトゥーファイルは削除されません。
+Clear Cache	キャッシュを消去
+Keep Cache	キャッシュを保持
 Clearing thumbnail cache...	サムネイルキャッシュを消去中...
 Could not clear the thumbnail cache.	サムネイルキャッシュを消去できませんでした。
 Thumbnail cache cleared.	サムネイルキャッシュを消去しました。
@@ -229,6 +239,7 @@ Target: %s	対象: %s
 Filters	フィルター
 Thumbnail BG: Black	サムネイル背景: 黒
 Thumbnail BG: White	サムネイル背景: 白
+Could not save the thumbnail background.	サムネイル背景を保存できませんでした。
 %zu tattoos	タトゥー %zu 個
 All sections	すべてのセクション
 All sources	すべてのソース
