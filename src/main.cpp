@@ -14,6 +14,7 @@
 #include "native/D3D11NativeThumbnailSource.h"
 #include "native/CacheBuildPerfLog.h"
 #include "native/NativeThumbnailRuntime.h"
+#include "native/NativeAssetAuditRuntime.h"
 #include "native/OfficialMenuFrameworkAdapter.h"
 #include "runtime/ApplicationRuntime.h"
 #include "runtime/SlaveTatsNgInterface.h"
@@ -48,6 +49,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <future>
 #include <memory>
 
 using namespace stui;
@@ -65,6 +67,8 @@ native::NativeCatalogBrowserModel g_nativeCatalogBrowser(
 native::NativeSlotWorkflowModel g_nativeSlotWorkflow(g_nativeCatalogBrowser);
 std::shared_ptr<runtime::PluginConfigFile> g_pluginConfig;
 std::filesystem::path g_thumbnailDiskCacheDirectory;
+std::filesystem::path g_assetAuditReportPath;
+std::unique_ptr<native::NativeAssetAuditRuntime> g_nativeAssetAuditRuntime;
 std::unique_ptr<runtime::FavoriteStore> g_favoriteStore;
 std::unique_ptr<runtime::RecentTattooStore> g_recentTattooStore;
 std::unique_ptr<runtime::AppearancePresetStore> g_appearancePresetStore;
@@ -196,7 +200,17 @@ native::NativeSlotWorkflowRuntime g_nativeSlotWorkflowRuntime(
             request.context.actorFormId, request.context.slot,
             request.candidate ? request.candidate->name : std::string("<restore>"),
             result ? "ok" : "failed");
-        if (!result) logger::warn("SlaveTatsUI: catalog preview failed: {}", result.error().message);
+        if (!result) {
+            logger::warn(
+                "SlaveTatsUI: catalog preview failed (actor={:08X} slot={} candidate='{}' texture='{}'): {}",
+                request.context.actorFormId,
+                request.context.slot,
+                native::sanitizeForLog(
+                    request.candidate ? request.candidate->name : std::string("<restore>")),
+                native::sanitizeForLog(
+                    request.candidate ? request.candidate->texturePath : std::string{}),
+                native::sanitizeForLog(result.error().message));
+        }
         return result;
     },
     [](const core::CatalogPreviewRestoreRequest& request) {
@@ -625,6 +639,70 @@ static void onSKSEMessage(SKSE::MessagingInterface::Message* msg) {
                     "SlaveTatsUI: native thumbnail runtime initialized (capacity=64, vramCacheBudget=16MiB, requestedDiskCacheBudget={}MiB, ttl=2m)",
                     g_thumbnailCacheSetting->limitMiB());
             }
+            native::NativeArchiveExistsBatch archiveExistsBatch;
+            if (taskInterface) {
+                archiveExistsBatch = [taskInterface](
+                    std::span<const std::string> resourcePaths,
+                    const std::atomic_bool& cancelRequested) {
+                    std::vector<bool> exists(resourcePaths.size(), false);
+                    constexpr std::size_t kBatchSize = 32;
+                    for (std::size_t offset = 0; offset < resourcePaths.size(); offset += kBatchSize) {
+                        if (cancelRequested.load(std::memory_order_acquire)) break;
+                        const std::size_t count = std::min(kBatchSize, resourcePaths.size() - offset);
+                        std::vector<std::string> chunk(
+                            resourcePaths.begin() + static_cast<std::ptrdiff_t>(offset),
+                            resourcePaths.begin() + static_cast<std::ptrdiff_t>(offset + count));
+                        auto promise = std::make_shared<std::promise<std::vector<bool>>>();
+                        auto future = promise->get_future();
+                        taskInterface->AddTask([chunk = std::move(chunk), promise]() mutable {
+                            std::vector<bool> batchResult(chunk.size(), false);
+                            for (std::size_t i = 0; i < chunk.size(); ++i) {
+                                RE::BSResourceNiBinaryStream stream(chunk[i].c_str());
+                                batchResult[i] = stream.good();
+                            }
+                            promise->set_value(std::move(batchResult));
+                        });
+                        constexpr auto kMaxWait = std::chrono::seconds(5);
+                        const auto deadline = std::chrono::steady_clock::now() + kMaxWait;
+                        while (future.wait_for(std::chrono::milliseconds(50)) !=
+                               std::future_status::ready) {
+                            if (cancelRequested.load(std::memory_order_acquire) ||
+                                std::chrono::steady_clock::now() >= deadline) {
+                                return exists;
+                            }
+                        }
+                        const auto batchResult = future.get();
+                        for (std::size_t i = 0; i < batchResult.size() && offset + i < exists.size(); ++i) {
+                            exists[offset + i] = batchResult[i];
+                        }
+                    }
+                    return exists;
+                };
+            }
+            g_nativeAssetAuditRuntime = std::make_unique<native::NativeAssetAuditRuntime>(
+                textureRoot,
+                g_assetAuditReportPath,
+                std::move(archiveExistsBatch),
+                [](const repository::TattooAssetAuditReport& report, bool saved) {
+                    logger::info(
+                        "SlaveTatsUI [AssetAudit] sources={} entries={} unique_dds={} "
+                        "(loose={} bsa={} missing_unique={}) loose_disk={} (ref={} orphan={}) "
+                        "missing_refs={} invalid={} json_issues={} ms={:.1f} saved={}",
+                        report.jsonSourceCount,
+                        report.totalEntries,
+                        report.uniqueReferencedDds,
+                        report.matchedLooseCount,
+                        report.matchedBsaCount,
+                        report.missingUniqueCount,
+                        report.totalLooseDdsOnDisk,
+                        report.referencedLooseDdsCount,
+                        report.orphanLooseDdsCount,
+                        report.missingTextures.size(),
+                        report.invalidPaths.size(),
+                        report.jsonIssues.size(),
+                        report.durationMs,
+                        saved);
+                });
         }
         {
             std::array<wchar_t, 32768> executablePath{};
@@ -747,6 +825,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse) {
         auto logPath = setupLog();
         pluginDir = logPath.parent_path();
         g_thumbnailDiskCacheDirectory = pluginDir / "SlaveTatsUI" / "ThumbnailCache";
+        g_assetAuditReportPath = pluginDir / "SlaveTatsUI-AssetAudit.txt";
         auto sink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(logPath.string(), true);
         auto log  = std::make_shared<spdlog::logger>("SlaveTatsUI", std::move(sink));
         log->set_level(spdlog::level::info);
@@ -857,7 +936,8 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse) {
                 return cleared;
             }, g_languageSetting.get(), g_tattoosPerRowSetting.get(),
             g_thumbnailTierSetting.get(), g_livePreviewSetting.get(),
-            &g_nativeSlotWorkflowRuntime);
+            &g_nativeSlotWorkflowRuntime,
+            g_nativeAssetAuditRuntime.get());
     });
     nativeMenu.setOpenGuard([] {
         auto* ui = RE::UI::GetSingleton();

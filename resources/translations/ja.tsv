@@ -270,3 +270,27 @@ Undo	元に戻す
 Language	言語
 Could not save the language setting.	言語設定を保存できませんでした。
 Enable Chinese, Korean and Japanese glyphs and choose a compatible font in SKSE Menu Framework settings.	SKSE Menu Frameworkの設定で中国語・韓国語・日本語のグリフを有効にし、対応フォントを選択してください。
+Verify Tattoo Packs (JSON & DDS)	タトゥーパックを検証 (JSON & DDS)
+Verify Tattoo Packs	タトゥーパックの検証
+Scanning SlaveTats folder and checking JSON references...	SlaveTatsフォルダをスキャンし、JSON参照を確認しています...
+Tattoo pack verification was cancelled.	タトゥーパックの検証をキャンセルしました。
+Tattoo pack verification failed.	タトゥーパックの検証に失敗しました。
+JSON sources: %zu | Entries: %zu | Unique .dds referenced: %zu (Loose: %zu, BSA: %zu, Missing: %zu)	JSONソース: %zu | 項目: %zu | 参照.dds(重複除外): %zu (ルーズ: %zu, BSA: %zu, 不足: %zu)
+Loose .dds in SlaveTats folder: %zu (Referenced: %zu, Unreferenced: %zu) | %.0f ms	SlaveTatsフォルダ内のルーズ.dds: %zu (使用中: %zu, 未参照: %zu) | %.0f ms
+Loose SlaveTats texture folder was not found on disk.	ディスク上にSlaveTatsのルーズテクスチャフォルダが見つかりませんでした。
+All checked JSON references and loose .dds files look healthy.	確認したJSON参照とルーズ.ddsファイルに問題はありません。
+Clear	クリア
+Missing .dds	不足.dds
+Invalid Paths	無効なパス
+JSON Issues	JSONエラー
+Unreferenced .dds	未参照.dds
+Hint: found on disk -> %s	ヒント: ディスク上で発見 -> %s
+No missing .dds references found.	不足している.dds参照はありません。
+... and %zu more (see SlaveTatsUI-AssetAudit.txt)	... 他 %zu 件 (SlaveTatsUI-AssetAudit.txt を参照)
+No invalid texture paths found.	無効なテクスチャパスはありません。
+No JSON parse issues found.	JSON解析エラーはありません。
+Only loose .dds files under Data/textures/actors/character/SlaveTats/ are listed.	Data/textures/actors/character/SlaveTats/ 配下のルーズ.ddsファイルのみ表示されます。
+No unreferenced loose .dds files found.	未参照のルーズ.ddsファイルはありません。
+Report saved: SlaveTatsUI-AssetAudit.txt	レポートを保存しました: SlaveTatsUI-AssetAudit.txt
+Could not save verification report file.	検証レポートファイルを保存できませんでした。
+Re-scan	再スキャン

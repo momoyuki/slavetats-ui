@@ -270,3 +270,27 @@ Undo	Undo
 Language	Language
 Could not save the language setting.	Could not save the language setting.
 Enable Chinese, Korean and Japanese glyphs and choose a compatible font in SKSE Menu Framework settings.	Enable Chinese, Korean and Japanese glyphs and choose a compatible font in SKSE Menu Framework settings.
+Verify Tattoo Packs (JSON & DDS)	Verify Tattoo Packs (JSON & DDS)
+Verify Tattoo Packs	Verify Tattoo Packs
+Scanning SlaveTats folder and checking JSON references...	Scanning SlaveTats folder and checking JSON references...
+Tattoo pack verification was cancelled.	Tattoo pack verification was cancelled.
+Tattoo pack verification failed.	Tattoo pack verification failed.
+JSON sources: %zu | Entries: %zu | Unique .dds referenced: %zu (Loose: %zu, BSA: %zu, Missing: %zu)	JSON sources: %zu | Entries: %zu | Unique .dds referenced: %zu (Loose: %zu, BSA: %zu, Missing: %zu)
+Loose .dds in SlaveTats folder: %zu (Referenced: %zu, Unreferenced: %zu) | %.0f ms	Loose .dds in SlaveTats folder: %zu (Referenced: %zu, Unreferenced: %zu) | %.0f ms
+Loose SlaveTats texture folder was not found on disk.	Loose SlaveTats texture folder was not found on disk.
+All checked JSON references and loose .dds files look healthy.	All checked JSON references and loose .dds files look healthy.
+Clear	Clear
+Missing .dds	Missing .dds
+Invalid Paths	Invalid Paths
+JSON Issues	JSON Issues
+Unreferenced .dds	Unreferenced .dds
+Hint: found on disk -> %s	Hint: found on disk -> %s
+No missing .dds references found.	No missing .dds references found.
+... and %zu more (see SlaveTatsUI-AssetAudit.txt)	... and %zu more (see SlaveTatsUI-AssetAudit.txt)
+No invalid texture paths found.	No invalid texture paths found.
+No JSON parse issues found.	No JSON parse issues found.
+Only loose .dds files under Data/textures/actors/character/SlaveTats/ are listed.	Only loose .dds files under Data/textures/actors/character/SlaveTats/ are listed.
+No unreferenced loose .dds files found.	No unreferenced loose .dds files found.
+Report saved: SlaveTatsUI-AssetAudit.txt	Report saved: SlaveTatsUI-AssetAudit.txt
+Could not save verification report file.	Could not save verification report file.
+Re-scan	Re-scan

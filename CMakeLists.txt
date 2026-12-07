@@ -122,6 +122,7 @@ set(headers
     src/native/NativeSlotWorkflowRuntime.h
     src/native/NativeThumbnailController.h
     src/native/NativeThumbnailRuntime.h
+    src/native/NativeAssetAuditRuntime.h
     src/native/CacheBuildPerfLog.h
     src/native/D3D11NativeThumbnailSource.h
     src/core/ITattooRuntime.h
@@ -147,6 +148,7 @@ set(headers
     src/runtime/SlaveTatsRuntime.h
     src/repository/TattooCatalogLoader.h
     src/repository/TattooCatalogStore.h
+    src/repository/TattooAssetAuditor.h
     src/repository/TattooRepository.h
     src/repository/FavoriteIdentity.h
     src/repository/RecentTattooIdentity.h
@@ -181,6 +183,7 @@ set(sources
     src/native/NativeSlotWorkflowRuntime.cpp
     src/native/NativeThumbnailController.cpp
     src/native/NativeThumbnailRuntime.cpp
+    src/native/NativeAssetAuditRuntime.cpp
     src/native/D3D11NativeThumbnailSource.cpp
     src/core/SlaveTatsService.cpp
     src/core/TattooLoadoutPlanner.cpp
@@ -209,6 +212,7 @@ set(sources
     src/runtime/SkyrimCatalogPreviewBindings.cpp
     src/repository/TattooCatalogLoader.cpp
     src/repository/TattooCatalogStore.cpp
+    src/repository/TattooAssetAuditor.cpp
     src/textures/D3D11TextureManager.cpp
     src/textures/D3D11TextureUploader.cpp
     src/textures/ThumbnailDiskCache.cpp
@@ -536,6 +540,8 @@ if(BUILD_TESTING)
         src/native/NativeSlotWorkflowRuntime.cpp
         src/native/NativeThumbnailController.cpp
         src/native/NativeThumbnailRuntime.cpp
+        src/native/NativeAssetAuditRuntime.cpp
+        src/repository/TattooAssetAuditor.cpp
         src/repository/TattooRepository.cpp
         tests/native/OfficialMenuFrameworkAdapterTests.cpp
     )
@@ -711,6 +717,26 @@ if(BUILD_TESTING)
     target_include_directories(TattooCatalogStoreTests PRIVATE src)
     target_link_libraries(TattooCatalogStoreTests PRIVATE nlohmann_json::nlohmann_json)
     add_test(NAME TattooCatalogStoreTests COMMAND TattooCatalogStoreTests)
+
+    add_executable(TattooAssetAuditorTests
+        src/repository/TattooAssetAuditor.cpp
+        src/repository/TattooRepository.cpp
+        src/textures/TextureResolver.cpp
+        tests/repository/TattooAssetAuditorTests.cpp
+    )
+    target_include_directories(TattooAssetAuditorTests PRIVATE src)
+    add_test(NAME TattooAssetAuditorTests COMMAND TattooAssetAuditorTests)
+
+    add_executable(NativeAssetAuditRuntimeTests
+        src/native/NativeAssetAuditRuntime.cpp
+        src/repository/TattooAssetAuditor.cpp
+        src/repository/TattooRepository.cpp
+        src/textures/TextureResolver.cpp
+        tests/native/NativeAssetAuditRuntimeTests.cpp
+    )
+    target_include_directories(NativeAssetAuditRuntimeTests PRIVATE src)
+    add_test(NAME NativeAssetAuditRuntimeTests COMMAND NativeAssetAuditRuntimeTests)
+    set_tests_properties(NativeAssetAuditRuntimeTests PROPERTIES TIMEOUT 30)
 
     add_executable(TextureResolverTests
         src/textures/TextureResolver.cpp

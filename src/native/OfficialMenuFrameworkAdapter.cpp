@@ -5,6 +5,7 @@
 #include <RE/Skyrim.h>
 
 #include "native/NativeThumbnailRuntime.h"
+#include "native/NativeAssetAuditRuntime.h"
 #include "native/NativeSlotWorkflowModel.h"
 #include "native/NativeSlotWorkflowRuntime.h"
 #include "repository/TattooMaterialClassification.h"
@@ -750,6 +751,70 @@ FoundationLayout OfficialMenuFrameworkAdapter::calculateFoundationLayout(
         },
         panelSize,
     };
+}
+
+AssetAuditModalLayout calculateAssetAuditModalLayout(
+    MenuPosition viewportPosition, MenuSize viewportSize) noexcept {
+    constexpr float margin = 40.0F;
+    constexpr float minimumWidth = 320.0F;
+    constexpr float minimumHeight = 260.0F;
+    const float safeWidth =
+        std::isfinite(viewportSize.width) && viewportSize.width > 0.0F
+            ? viewportSize.width
+            : 1920.0F;
+    const float safeHeight =
+        std::isfinite(viewportSize.height) && viewportSize.height > 0.0F
+            ? viewportSize.height
+            : 1080.0F;
+    const float safePosX =
+        std::isfinite(viewportPosition.x) ? viewportPosition.x : 0.0F;
+    const float safePosY =
+        std::isfinite(viewportPosition.y) ? viewportPosition.y : 0.0F;
+
+    const float usableWidth = std::max(minimumWidth, safeWidth - margin);
+    const float usableHeight = std::max(minimumHeight, safeHeight - margin);
+    const float maxAllowedWidth = std::min(1200.0F, usableWidth);
+    const float width = std::clamp(
+        safeWidth * 0.72F, std::min(560.0F, maxAllowedWidth), maxAllowedWidth);
+    const float maxAllowedHeight = std::min(820.0F, usableHeight);
+    const float height = std::clamp(
+        safeHeight * 0.72F, std::min(400.0F, maxAllowedHeight), maxAllowedHeight);
+    return {
+        .center = {
+            safePosX + safeWidth * 0.5F,
+            safePosY + safeHeight * 0.5F,
+        },
+        .size = {width, height},
+        .listHeight = std::max(140.0F, height - 245.0F),
+    };
+}
+
+bool assetAuditMatchesFilter(
+    std::string_view query,
+    std::string_view primary,
+    std::string_view secondary,
+    std::string_view tertiary) noexcept {
+    if (query.empty()) return true;
+    const auto fold = [](char ch) noexcept {
+        return ch >= 'A' && ch <= 'Z' ? static_cast<char>(ch - 'A' + 'a') : ch;
+    };
+    const auto containsFolded = [&](std::string_view haystack) noexcept {
+        if (query.size() > haystack.size()) return false;
+        for (std::size_t i = 0; i + query.size() <= haystack.size(); ++i) {
+            bool match = true;
+            for (std::size_t j = 0; j < query.size(); ++j) {
+                if (fold(haystack[i + j]) != fold(query[j])) {
+                    match = false;
+                    break;
+                }
+            }
+            if (match) return true;
+        }
+        return false;
+    };
+    return containsFolded(primary) ||
+        (!secondary.empty() && containsFolded(secondary)) ||
+        (!tertiary.empty() && containsFolded(tertiary));
 }
 
 ConfirmationModalLayout calculateConfirmationModalLayout(
@@ -3042,7 +3107,8 @@ bool OfficialMenuFrameworkAdapter::renderLauncher(
     runtime::TattoosPerRowSetting* tattoosPerRow,
     runtime::ThumbnailTierSetting* thumbnailTier,
     runtime::LivePreviewSetting* livePreview,
-    NativeSlotWorkflowRuntime* slotRuntime) {
+    NativeSlotWorkflowRuntime* slotRuntime,
+    NativeAssetAuditRuntime* assetAudit) {
     if (language) {
         localization::selectLanguage(language->language());
         static bool languageSaveFailed = false;
@@ -3409,6 +3475,248 @@ bool OfficialMenuFrameworkAdapter::renderLauncher(
         ui::TextUnformatted(tr("Could not clear the thumbnail cache."));
     else if (clearState == ThumbnailCacheClearState::succeeded)
         ui::TextUnformatted(tr("Thumbnail cache cleared."));
+
+    if (assetAudit) {
+        if (ui::Button("Verify Tattoo Packs (JSON & DDS)")) {
+            catalog.refresh();
+            const auto currentAudit = assetAudit->snapshot();
+            if (currentAudit.state != NativeAssetAuditState::running && !currentAudit.report) {
+                (void)assetAudit->start(catalog.snapshot());
+            }
+            ui::OpenPopup("Verify Tattoo Packs");
+        }
+        if (ui::IsPopupOpen("Verify Tattoo Packs")) {
+            static std::string auditFilter;
+            const auto* modalViewport = ImGuiMCP::GetMainViewport();
+            const auto modalLayout = modalViewport
+                ? calculateAssetAuditModalLayout(
+                      {modalViewport->Pos.x, modalViewport->Pos.y},
+                      {modalViewport->Size.x, modalViewport->Size.y})
+                : calculateAssetAuditModalLayout({0.0F, 0.0F}, {1920.0F, 1080.0F});
+            if (modalViewport) {
+                ImGuiMCP::SetNextWindowPos(
+                    {modalLayout.center.x, modalLayout.center.y},
+                    ImGuiMCP::ImGuiCond_Appearing,
+                    {0.5F, 0.5F});
+            }
+            ImGuiMCP::SetNextWindowSize(
+                {modalLayout.size.width, modalLayout.size.height},
+                ImGuiMCP::ImGuiCond_Appearing);
+            if (ui::BeginPopupModal("Verify Tattoo Packs", nullptr,
+                    ImGuiMCP::ImGuiWindowFlags_NoSavedSettings |
+                    ImGuiMCP::ImGuiWindowFlags_NoCollapse)) {
+                const auto audit = assetAudit->snapshot();
+                constexpr std::size_t kMaxDisplayedRows = 500;
+
+                if (audit.state == NativeAssetAuditState::running) {
+                    ui::TextUnformatted(tr("Scanning SlaveTats folder and checking JSON references..."));
+                    ImGuiMCP::Spacing();
+                    if (ui::Button("Cancel")) {
+                        assetAudit->cancel();
+                    }
+                    ImGuiMCP::SameLine();
+                    if (ui::Button("Close")) {
+                        ImGuiMCP::CloseCurrentPopup();
+                    }
+                } else {
+                    if (audit.state == NativeAssetAuditState::cancelled) {
+                        ui::TextUnformatted(tr("Tattoo pack verification was cancelled."));
+                    } else if (audit.state == NativeAssetAuditState::failed) {
+                        ui::TextUnformatted(tr("Tattoo pack verification failed."));
+                        if (!audit.errorMessage.empty()) {
+                            ui::TextUnformatted(audit.errorMessage.c_str());
+                        }
+                    }
+
+                    if (audit.report) {
+                        const auto& rep = *audit.report;
+                        ui::Text(
+                            "JSON sources: %zu | Entries: %zu | Unique .dds referenced: %zu (Loose: %zu, BSA: %zu, Missing: %zu)",
+                            rep.jsonSourceCount, rep.totalEntries, rep.uniqueReferencedDds,
+                            rep.matchedLooseCount, rep.matchedBsaCount, rep.missingUniqueCount);
+                        ui::Text(
+                            "Loose .dds in SlaveTats folder: %zu (Referenced: %zu, Unreferenced: %zu) | %.0f ms",
+                            rep.totalLooseDdsOnDisk, rep.referencedLooseDdsCount,
+                            rep.orphanLooseDdsCount, rep.durationMs);
+                        if (rep.looseRootMissing) {
+                            ImGuiMCP::PushStyleColor(ImGuiMCP::ImGuiCol_Text, {1.0F, 0.45F, 0.45F, 1.0F});
+                            ui::TextUnformatted(tr("Loose SlaveTats texture folder was not found on disk."));
+                            ImGuiMCP::PopStyleColor();
+                        } else if (!rep.hasProblems() && audit.state == NativeAssetAuditState::completed) {
+                            ImGuiMCP::PushStyleColor(ImGuiMCP::ImGuiCol_Text, {0.45F, 0.95F, 0.55F, 1.0F});
+                            ui::TextUnformatted(tr("All checked JSON references and loose .dds files look healthy."));
+                            ImGuiMCP::PopStyleColor();
+                        }
+
+                        ImGuiMCP::Separator();
+                        inputTextString("Search##AssetAudit", auditFilter);
+                        if (!auditFilter.empty()) {
+                            ImGuiMCP::SameLine();
+                            if (ui::Button("Clear##AssetAuditFilter")) {
+                                auditFilter.clear();
+                            }
+                        }
+
+                        if (ImGuiMCP::BeginTabBar("AssetAuditTabs")) {
+                            const auto missingTab = std::format("{} ({})###AssetAuditMissing",
+                                tr("Missing .dds"), rep.missingTextures.size());
+                            if (ImGuiMCP::BeginTabItem(missingTab.c_str())) {
+                                if (ImGuiMCP::BeginChild("AssetAuditMissingList",
+                                        {0.0F, modalLayout.listHeight},
+                                        ImGuiMCP::ImGuiChildFlags_Border)) {
+                                    std::size_t shown = 0;
+                                    std::size_t matched = 0;
+                                    for (const auto& item : rep.missingTextures) {
+                                        if (!assetAuditMatchesFilter(auditFilter,
+                                                item.sourceId, item.tattooName, item.normalizedPath)) {
+                                            continue;
+                                        }
+                                        ++matched;
+                                        if (shown >= kMaxDisplayedRows) continue;
+                                        ++shown;
+                                        const auto header = std::format("[{}] {} ({}) [{}]",
+                                            item.sourceId, item.tattooName, item.area, item.field);
+                                        ui::TextUnformatted(header.c_str());
+                                        ImGuiMCP::PushStyleColor(ImGuiMCP::ImGuiCol_Text, {1.0F, 0.55F, 0.55F, 1.0F});
+                                        const auto pathLine = std::string("  ") + item.normalizedPath;
+                                        ui::TextUnformatted(pathLine.c_str());
+                                        ImGuiMCP::PopStyleColor();
+                                        for (const auto& hint : item.suggestedPaths) {
+                                            ImGuiMCP::PushStyleColor(ImGuiMCP::ImGuiCol_Text, {1.0F, 0.90F, 0.45F, 1.0F});
+                                            ui::Text("Hint: found on disk -> %s", hint.c_str());
+                                            ImGuiMCP::PopStyleColor();
+                                        }
+                                        ImGuiMCP::Separator();
+                                    }
+                                    if (matched == 0) {
+                                        ui::TextUnformatted(tr("No missing .dds references found."));
+                                    } else if (matched > shown) {
+                                        ui::Text("... and %zu more (see SlaveTatsUI-AssetAudit.txt)",
+                                            matched - shown);
+                                    }
+                                }
+                                ImGuiMCP::EndChild();
+                                ImGuiMCP::EndTabItem();
+                            }
+
+                            const auto invalidTab = std::format("{} ({})###AssetAuditInvalid",
+                                tr("Invalid Paths"), rep.invalidPaths.size());
+                            if (ImGuiMCP::BeginTabItem(invalidTab.c_str())) {
+                                if (ImGuiMCP::BeginChild("AssetAuditInvalidList",
+                                        {0.0F, modalLayout.listHeight},
+                                        ImGuiMCP::ImGuiChildFlags_Border)) {
+                                    std::size_t shown = 0;
+                                    std::size_t matched = 0;
+                                    for (const auto& item : rep.invalidPaths) {
+                                        if (!assetAuditMatchesFilter(auditFilter,
+                                                item.sourceId, item.tattooName, item.rawPath)) {
+                                            continue;
+                                        }
+                                        ++matched;
+                                        if (shown >= kMaxDisplayedRows) continue;
+                                        ++shown;
+                                        const auto line = std::format("[{}] {} ({}) [{}] -> '{}'",
+                                            item.sourceId, item.tattooName, item.area, item.field, item.rawPath);
+                                        ui::TextUnformatted(line.c_str());
+                                    }
+                                    if (matched == 0) {
+                                        ui::TextUnformatted(tr("No invalid texture paths found."));
+                                    } else if (matched > shown) {
+                                        ui::Text("... and %zu more (see SlaveTatsUI-AssetAudit.txt)",
+                                            matched - shown);
+                                    }
+                                }
+                                ImGuiMCP::EndChild();
+                                ImGuiMCP::EndTabItem();
+                            }
+
+                            const auto jsonTab = std::format("{} ({})###AssetAuditJson",
+                                tr("JSON Issues"), rep.jsonIssues.size());
+                            if (ImGuiMCP::BeginTabItem(jsonTab.c_str())) {
+                                if (ImGuiMCP::BeginChild("AssetAuditJsonList",
+                                        {0.0F, modalLayout.listHeight},
+                                        ImGuiMCP::ImGuiChildFlags_Border)) {
+                                    std::size_t shown = 0;
+                                    std::size_t matched = 0;
+                                    for (const auto& issue : rep.jsonIssues) {
+                                        if (!assetAuditMatchesFilter(auditFilter,
+                                                issue.sourceId, issue.message)) {
+                                            continue;
+                                        }
+                                        ++matched;
+                                        if (shown >= kMaxDisplayedRows) continue;
+                                        ++shown;
+                                        const auto line = issue.entryIndex
+                                            ? std::format("[{}] #{} : {}", issue.sourceId, *issue.entryIndex, issue.message)
+                                            : std::format("[{}] : {}", issue.sourceId, issue.message);
+                                        ui::TextUnformatted(line.c_str());
+                                    }
+                                    if (matched == 0) {
+                                        ui::TextUnformatted(tr("No JSON parse issues found."));
+                                    } else if (matched > shown) {
+                                        ui::Text("... and %zu more (see SlaveTatsUI-AssetAudit.txt)",
+                                            matched - shown);
+                                    }
+                                }
+                                ImGuiMCP::EndChild();
+                                ImGuiMCP::EndTabItem();
+                            }
+
+                            const auto orphanTab = std::format("{} ({})###AssetAuditOrphan",
+                                tr("Unreferenced .dds"), rep.orphanLooseFiles.size());
+                            if (ImGuiMCP::BeginTabItem(orphanTab.c_str())) {
+                                ui::TextUnformatted(tr(
+                                    "Only loose .dds files under Data/textures/actors/character/SlaveTats/ are listed."));
+                                if (ImGuiMCP::BeginChild("AssetAuditOrphanList",
+                                        {0.0F, std::max(100.0F, modalLayout.listHeight - 24.0F)},
+                                        ImGuiMCP::ImGuiChildFlags_Border)) {
+                                    std::size_t shown = 0;
+                                    std::size_t matched = 0;
+                                    for (const auto& path : rep.orphanLooseFiles) {
+                                        if (!assetAuditMatchesFilter(auditFilter, path)) {
+                                            continue;
+                                        }
+                                        ++matched;
+                                        if (shown >= kMaxDisplayedRows) continue;
+                                        ++shown;
+                                        ui::TextUnformatted(path.c_str());
+                                    }
+                                    if (matched == 0) {
+                                        ui::TextUnformatted(tr("No unreferenced loose .dds files found."));
+                                    } else if (matched > shown) {
+                                        ui::Text("... and %zu more (see SlaveTatsUI-AssetAudit.txt)",
+                                            matched - shown);
+                                    }
+                                }
+                                ImGuiMCP::EndChild();
+                                ImGuiMCP::EndTabItem();
+                            }
+                            ImGuiMCP::EndTabBar();
+                        }
+                    }
+
+                    ImGuiMCP::Spacing();
+                    if (audit.state == NativeAssetAuditState::completed) {
+                        if (audit.reportSaved) {
+                            ui::TextUnformatted(tr("Report saved: SlaveTatsUI-AssetAudit.txt"));
+                        } else {
+                            ui::TextUnformatted(tr("Could not save verification report file."));
+                        }
+                    }
+                    if (ui::Button("Re-scan")) {
+                        catalog.refresh();
+                        (void)assetAudit->start(catalog.snapshot());
+                    }
+                    ImGuiMCP::SameLine();
+                    if (ui::Button("Close")) {
+                        ImGuiMCP::CloseCurrentPopup();
+                    }
+                }
+                ImGuiMCP::EndPopup();
+            }
+        }
+    }
+
     return !buildStatus.active && clearState != ThumbnailCacheClearState::pending &&
         limitState != ThumbnailCacheClearState::pending && ui::Button("Open Tattoo Browser");
 }
