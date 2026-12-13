@@ -2,9 +2,13 @@
 
 ## Status
 
-**Unscheduled future feature (updated 2026-12-04).** Technical prerequisites from the SKSE Menu Framework migration, PrismaUI retirement, vNext.1 advanced appearance (`glow`, `emissiveMult`, `glossiness`, `specularStrength`, `glowTexture`, `bump`), vNext.3 actor targeting, vNext.4 presets/loadouts, vNext.5 visual browser, and SlaveTatsNG interface v1/v2 support are now **implemented on `main`**.
+**Active Milestone — Owner Approved (updated 2026-12-12).** Promoted into `ROADMAP.md` with the following modernized decisions against current `main` (`d4fd811`):
 
-This feature remains **out of active milestone scope** until promoted in `ROADMAP.md` and the open design questions below are resolved.
+1. **Upstream C++ API confirmed (`crajjjj/SexlabArousedNG` `include/ArousalAPI.h`):** Resolve `SexlabArousedNG.dll` dynamically via `GetModuleHandleW` + `GetProcAddress` (`SLA_GetInterfaceVersion`, `SLA_GetVersion`, `SLA_GetArousal`). No link dependency, no ESP/master, thread-safe in-memory reads.
+2. **Actor scope (MVP):** Player first (`0x14`). NPC background tracking remains deferred until Player performance is verified.
+3. **Profile granularity & persistence:** Per applied slot instance `(area, slot)` bound to the applied tattoo's `(domain, section, name, texturePath)` identity, persisted per savegame in the **SKSE co-save** (`Save`/`Load`/`Revert`) so separate saves/characters never conflict and replaced/removed tattoos detach automatically.
+4. **Effects (MVP):** Continuous interpolation across `minArousal`–`maxArousal` for **Glow** (`glow` color + `emissiveMult`), **Alpha**, and **Diffuse Color**.
+5. **Performance-first visual updates (supersedes periodic `synchronize_tattoos()`):** Use non-persistent SKEE `SetNodeProperty` scalar writes (`kEmissiveColor`, `kEmissiveMultiplier`, `kTint`, `kAlpha`) on a low-frequency timer (~1s, sleeping at 0% CPU when no reactive slots are enabled, epsilon-gated, material-pointer change detection for cell/armor rebuilds). JContainers / SlaveTatsNG stays the clean, untouched baseline authority; reactive updates pause for any slot under active `Edit Appearance` or `CatalogPreview`.
 
 ## Goal
 

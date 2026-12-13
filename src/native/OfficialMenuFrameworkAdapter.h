@@ -30,6 +30,10 @@ class HotkeyBinding;
 class LanguageSetting;
 }
 
+namespace stui::reactive {
+class ReactiveTattooCoordinator;
+}
+
 namespace stui::native {
 
 [[nodiscard]] std::string fitCatalogCardName(
@@ -676,7 +680,8 @@ public:
         runtime::ThumbnailBackgroundSetting* backgroundSetting = nullptr,
         runtime::TattoosPerRowSetting* tattoosPerRow = nullptr,
         runtime::ThumbnailTierSetting* thumbnailTier = nullptr,
-        runtime::ThumbnailCacheSetting* cacheSetting = nullptr);
+        runtime::ThumbnailCacheSetting* cacheSetting = nullptr,
+        reactive::ReactiveTattooCoordinator* reactiveCoordinator = nullptr);
 
 private:
     MenuFrameworkBindings bindings_;

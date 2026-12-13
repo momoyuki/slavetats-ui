@@ -8,6 +8,8 @@
 #include "native/NativeAssetAuditRuntime.h"
 #include "native/NativeSlotWorkflowModel.h"
 #include "native/NativeSlotWorkflowRuntime.h"
+#include "reactive/ReactiveTattooCoordinator.h"
+#include "reactive/ReactiveTattooEvaluator.h"
 #include "repository/TattooMaterialClassification.h"
 
 #include <algorithm>
@@ -1659,7 +1661,8 @@ void renderSlotImage(
 
 bool renderActorTargetHeader(
     NativeSlotWorkflowModel& workflow,
-    LivePreviewStatus previewStatus = LivePreviewStatus::clean) {
+    LivePreviewStatus previewStatus = LivePreviewStatus::clean,
+    bool showBreadcrumb = true) {
     const auto kind = workflow.selectedTargetKind();
     const bool resolving = workflow.isActorTargetResolutionInFlight();
     const auto controls = actorTargetControlPresentation(
@@ -1732,9 +1735,11 @@ bool renderActorTargetHeader(
     const auto* target = workflow.actorTarget();
     const auto identity = formatActorTargetIdentityWithPreviewStatus(
         resolving, target, previewStatus);
+    ImGuiMCP::SameLine();
     ui::TextUnformatted(identity.c_str());
-    if (workflow.screen() != SlotWorkflowScreen::currentSlots ||
-        workflow.tattooLoadoutScreen() != TattooLoadoutScreen::none) {
+    if (showBreadcrumb &&
+        (workflow.screen() != SlotWorkflowScreen::currentSlots ||
+         workflow.tattooLoadoutScreen() != TattooLoadoutScreen::none)) {
         ui::TextWrapped("%s", tr(workflowBreadcrumb(
             workflow.screen(), workflow.tattooLoadoutScreen()).data()));
         ImGuiMCP::Separator();
@@ -2587,7 +2592,8 @@ void renderEditAppearance(
     NativeCatalogBrowserModel& catalog,
     NativeThumbnailRuntime& thumbnails,
     ThumbnailBackgroundMode backgroundMode,
-    const std::function<void()>& close) {
+    const std::function<void()>& close,
+    reactive::ReactiveTattooCoordinator* reactiveCoordinator = nullptr) {
     const auto* viewport = ImGuiMCP::GetMainViewport();
     if (!viewport) {
         return;
@@ -2617,7 +2623,7 @@ void renderEditAppearance(
         return;
     }
 
-    if (renderActorTargetHeader(workflow, workflow.livePreviewStatus())) {
+    if (renderActorTargetHeader(workflow, workflow.livePreviewStatus(), false)) {
         ImGuiMCP::End();
         ImGuiMCP::PopStyleVar();
         return;
@@ -2641,11 +2647,15 @@ void renderEditAppearance(
     thumbnails.pump();
     const auto thumbnailViews = thumbnails.views();
     const bool saving = workflow.screen() == SlotWorkflowScreen::savingAppearance;
-    ui::TextUnformatted(tr("Edit Appearance"));
+    ui::TextUnformatted(tr(workflowBreadcrumb(
+        workflow.screen(), workflow.tattooLoadoutScreen()).data()));
     if (session) {
-        const auto targetLabel = formatSlotTargetLabel(
-            workflow.actorTarget(), session->area, session->slot);
-        ui::TextUnformatted(targetLabel.c_str());
+        ImGuiMCP::SameLine();
+        ui::TextUnformatted(tr(" - "));
+        ImGuiMCP::SameLine();
+        const auto slotLabel = translatedFormat(
+            "{} / Slot {}", tr(slotAreaLabel(session->area).data()), session->slot);
+        ui::TextUnformatted(slotLabel.c_str());
         if (session->favoriteDefinition) {
             const auto& favoriteTattoo = *session->favoriteDefinition;
             const bool favorited = catalog.isFavorite(favoriteTattoo);
@@ -2704,65 +2714,17 @@ void renderEditAppearance(
                 ? AppearancePresetUiState::limitReached
                 : AppearancePresetUiState::ready;
 
-    ui::SeparatorText("Appearance Preset");
-    const char* selectedPresetLabel = hasSelectedAppearancePreset
-        ? appearancePresets[*selectedAppearancePreset].name.c_str()
-        : tr("Select preset");
-    ImGuiMCP::BeginDisabled(appearancePresetPending || appearancePresets.empty());
-    if (ui::BeginCombo("Preset", selectedPresetLabel)) {
-        for (std::size_t index = 0; index < appearancePresets.size(); ++index) {
-            const bool selected = selectedAppearancePreset == index;
-            if (ImGuiMCP::Selectable(appearancePresets[index].name.c_str(), selected)) {
-                workflow.selectAppearancePreset(index);
-            }
-            if (selected) {
-                ImGuiMCP::SetItemDefaultFocus();
-            }
-        }
-        ImGuiMCP::EndCombo();
-    }
-    ImGuiMCP::EndDisabled();
-
-    ImGuiMCP::BeginDisabled(
-        appearancePresetPending || !hasSelectedAppearancePreset || !targetActionsEnabled);
-    if (ui::Button("Load")) {
-        (void)workflow.loadAppearancePreset(
-            appearancePresets[*selectedAppearancePreset]);
-    }
-    ImGuiMCP::EndDisabled();
-
     static std::string presetName;
     static std::string renamedPresetName;
-    ImGuiMCP::SameLine();
-    ImGuiMCP::BeginDisabled(appearancePresetPending || !targetActionsEnabled || !session);
-    if (ui::Button("Save Preset")) {
-        presetName.clear();
+    static bool pendingSavePresetPopup = false;
+    static bool pendingManagePresetPopup = false;
+    if (pendingSavePresetPopup) {
         ui::OpenPopup("Save Appearance Preset");
+        pendingSavePresetPopup = false;
     }
-    ImGuiMCP::EndDisabled();
-    ImGuiMCP::SameLine();
-    ImGuiMCP::BeginDisabled(
-        appearancePresetPending || !hasSelectedAppearancePreset || !targetActionsEnabled);
-    if (ui::Button("Manage")) {
-        renamedPresetName = appearancePresets[*selectedAppearancePreset].name;
+    if (pendingManagePresetPopup) {
         ui::OpenPopup("Manage Appearance Preset");
-    }
-    ImGuiMCP::EndDisabled();
-
-    const auto statusMessage = appearancePresetStatusMessage(presetState);
-    if (!statusMessage.empty()) {
-        ui::TextUnformatted(tr(statusMessage.data()));
-    }
-    if (appearancePresetError) {
-        const auto message = translatedFormat(
-            "Appearance Presets: {}", appearancePresetError->message);
-        ui::TextUnformatted(message.c_str());
-        if (workflow.appearancePresetRetryAvailable()) {
-            ImGuiMCP::SameLine();
-            if (ui::Button("Retry##AppearancePreset")) {
-                (void)workflow.retryAppearancePreset();
-            }
-        }
+        pendingManagePresetPopup = false;
     }
 
     if (ui::BeginPopupModal("Save Appearance Preset")) {
@@ -2877,36 +2839,235 @@ void renderEditAppearance(
         ImGuiMCP::EndPopup();
     }
 
+    const bool showReactiveTab = session && reactiveCoordinator &&
+        workflow.actorTarget() && workflow.actorTarget()->kind == ActorTargetKind::player;
+    reactive::ReactiveSlotKey reactiveSlotKey{};
+    reactive::ReactiveTattooBinding reactiveBinding{};
+    reactive::ReactiveVisualState reactiveBaseline{};
+    reactive::ReactiveTattooProfile reactiveProfile{};
+    if (showReactiveTab) {
+        reactiveSlotKey = reactive::ReactiveSlotKey{
+            .area = session->area,
+            .slot = session->slot,
+        };
+        reactiveBinding.texturePath = session->texturePath;
+        bool hasSlotMetadata = false;
+        if (const auto* areaSlots = workflow.slots();
+            areaSlots && areaSlots->area == session->area) {
+            for (const auto& entry : areaSlots->slots) {
+                if (entry.index == session->slot &&
+                    entry.occupancy == core::SlotOccupancy::slaveTats &&
+                    entry.tattoo) {
+                    reactiveBinding.domain = entry.tattoo->domain;
+                    reactiveBinding.section = entry.tattoo->section;
+                    reactiveBinding.name = entry.tattoo->name;
+                    reactiveBinding.texturePath = entry.tattoo->texturePath;
+                    hasSlotMetadata = true;
+                    break;
+                }
+            }
+        }
+        if (!hasSlotMetadata && session->favoriteDefinition) {
+            reactiveBinding.domain = session->favoriteDefinition->domain;
+            reactiveBinding.section = session->favoriteDefinition->section;
+            reactiveBinding.name = session->favoriteDefinition->name;
+            if (reactiveBinding.texturePath.empty()) {
+                reactiveBinding.texturePath = session->favoriteDefinition->texturePath;
+            }
+        }
+        reactiveBaseline = reactive::ReactiveVisualState{
+            .tint = session->edited.color,
+            .alpha = session->edited.alpha,
+            .glow = session->edited.glow,
+            .emissiveMult = session->edited.emissiveMult,
+        };
+        reactiveProfile = reactive::makeDefaultReactiveProfile(reactiveBaseline);
+        if (const auto existing = reactiveCoordinator->ruleForSlot(reactiveSlotKey);
+            existing && reactive::bindingsMatch(existing->binding, reactiveBinding)) {
+            reactiveProfile = existing->profile;
+        }
+    }
+
+    EditAppearanceFrameInteraction frameInteraction{
+        .appearanceChanged = false,
+        .color = session ? session->edited.color : 0x000000,
+        .alpha = alpha,
+        .glow = session ? session->edited.glow : 0,
+        .glossiness = glossiness,
+        .specularStrength = specularStrength,
+        .emissiveMult = emissiveMult,
+    };
+
+    const float footerHeight = ImGuiMCP::GetFrameHeightWithSpacing();
+    const float tabHostHeight = std::max(0.0F, ImGuiMCP::GetContentRegionAvail().y - footerHeight);
+    if (ImGuiMCP::BeginChild(
+            "EditAppearanceTabHost",
+            {0.0F, tabHostHeight},
+            ImGuiMCP::ImGuiChildFlags_None,
+            ImGuiMCP::ImGuiWindowFlags_NoScrollbar |
+                ImGuiMCP::ImGuiWindowFlags_NoScrollWithMouse)) {
+        if (ImGuiMCP::BeginTabBar("EditAppearanceTabs", ImGuiMCP::ImGuiTabBarFlags_None)) {
+            if (ui::BeginTabItem("Appearance##EditAppearanceTab")) {
+                if (ImGuiMCP::BeginChild(
+                        "EditAppearanceAppearanceScroll",
+                        {0.0F, 0.0F},
+                        ImGuiMCP::ImGuiChildFlags_None,
+                        ImGuiMCP::ImGuiWindowFlags_None)) {
+                    const float appearanceAvailWidth = ImGuiMCP::GetContentRegionAvail().x;
+                    constexpr float kAppearanceInputWidth = 72.0F;
+                    const auto appearanceSliderWithInput =
+                        [](float sliderWidth,
+                            const char* sliderId,
+                            const char* inputLabel,
+                            float& value,
+                            float minVal,
+                            float maxVal,
+                            const char* sliderFormat,
+                            const char* inputFormat,
+                            ImGuiMCP::ImGuiSliderFlags flags = 0) {
+                            ImGuiMCP::SetNextItemWidth(sliderWidth);
+                            const bool sliderChanged =
+                                ui::SliderFloat(sliderId, &value, minVal, maxVal, sliderFormat, flags);
+                            ImGuiMCP::SameLine();
+                            ImGuiMCP::SetNextItemWidth(kAppearanceInputWidth);
+                            const bool inputChanged =
+                                ui::InputFloat(inputLabel, &value, 0.0F, 0.0F, inputFormat);
+                            if (sliderChanged || inputChanged) {
+                                value = std::clamp(value, minVal, maxVal);
+                                return true;
+                            }
+                            return false;
+                        };
+                    const bool hasTopThumbnail = session && initialFramePresentation.thumbnail;
+                    const float topThumbSize = std::clamp(appearanceAvailWidth * 0.24F, 72.0F, 112.0F);
+                    bool colorChanged = false;
+                    bool alphaChanged = false;
+                    if (hasTopThumbnail &&
+                        ImGuiMCP::BeginTable(
+                            "EditAppearanceTopLayout",
+                            2,
+                            ImGuiMCP::ImGuiTableFlags_SizingStretchProp |
+                                ImGuiMCP::ImGuiTableFlags_NoPadOuterX)) {
+                        ImGuiMCP::TableSetupColumn(
+                            "EditAppearanceBasicCol", ImGuiMCP::ImGuiTableColumnFlags_WidthStretch);
+                        ImGuiMCP::TableSetupColumn(
+                            "EditAppearanceThumbCol",
+                            ImGuiMCP::ImGuiTableColumnFlags_WidthFixed,
+                            topThumbSize + 6.0F);
+                        ImGuiMCP::TableNextRow();
+                        ImGuiMCP::TableSetColumnIndex(0);
+                        ImGuiMCP::BeginDisabled(!targetActionsEnabled ||
+                            !isAppearanceEditingEnabled(workflow.screen(), session));
+                        ui::SeparatorText("Basic");
+                        colorChanged = ui::ColorEdit3(
+                            "Color", colorValues, ImGuiMCP::ImGuiColorEditFlags_NoInputs);
+                        const float basicSliderWidth =
+                            std::max(84.0F, ImGuiMCP::GetContentRegionAvail().x * 0.45F);
+                        alphaChanged = appearanceSliderWithInput(
+                            basicSliderWidth,
+                            "##AppearanceAlphaSlider",
+                            "Alpha",
+                            alpha,
+                            0.0F,
+                            1.0F,
+                            "%.2f",
+                            "%.2f");
+                        ImGuiMCP::EndDisabled();
+
+                        ImGuiMCP::TableSetColumnIndex(1);
+                        ImGuiMCP::PushStyleColor(
+                            ImGuiMCP::ImGuiCol_ChildBg,
+                            ImGuiMCP::ImVec4(0.08F, 0.08F, 0.08F, 1.0F));
+                        if (ImGuiMCP::BeginChild(
+                                "EditAppearanceImage",
+                                {topThumbSize, topThumbSize},
+                                ImGuiMCP::ImGuiChildFlags_Border,
+                                ImGuiMCP::ImGuiWindowFlags_NoScrollbar |
+                                    ImGuiMCP::ImGuiWindowFlags_NoScrollWithMouse)) {
+                            const core::TattooSlot editSlot{
+                                .index = session->slot,
+                                .occupancy = core::SlotOccupancy::slaveTats,
+                                .tattoo = core::TattooEntry{
+                                    .texturePath = std::string(initialFramePresentation.thumbnail->texturePath)},
+                            };
+                            renderSlotImage(
+                                editSlot,
+                                thumbnailViews,
+                                ImGuiMCP::GetContentRegionAvail(),
+                                backgroundMode,
+                                {
+                                    colorValues[0],
+                                    colorValues[1],
+                                    colorValues[2],
+                                    alpha,
+                                });
+                        }
+                        ImGuiMCP::EndChild();
+                        ImGuiMCP::PopStyleColor();
+                        ImGuiMCP::EndTable();
+                    } else {
+                        ImGuiMCP::BeginDisabled(!targetActionsEnabled ||
+                            !isAppearanceEditingEnabled(workflow.screen(), session));
+                        ui::SeparatorText("Basic");
+                        colorChanged = ui::ColorEdit3(
+                            "Color", colorValues, ImGuiMCP::ImGuiColorEditFlags_NoInputs);
+                        const float basicSliderWidth =
+                            std::max(96.0F, appearanceAvailWidth * 0.40F);
+                        alphaChanged = appearanceSliderWithInput(
+                            basicSliderWidth,
+                            "##AppearanceAlphaSlider",
+                            "Alpha",
+                            alpha,
+                            0.0F,
+                            1.0F,
+                            "%.2f",
+                            "%.2f");
+                        ImGuiMCP::EndDisabled();
+                    }
+
+                    const float materialSliderWidth =
+                        std::max(96.0F, appearanceAvailWidth * 0.40F);
+                    ImGuiMCP::PushItemWidth(
+                        std::max(120.0F, appearanceAvailWidth * 0.52F));
+
     ImGuiMCP::BeginDisabled(!targetActionsEnabled ||
         !isAppearanceEditingEnabled(workflow.screen(), session));
-    ui::SeparatorText("Basic");
-    const bool colorChanged = ui::ColorEdit3(
-        "Color", colorValues, ImGuiMCP::ImGuiColorEditFlags_NoInputs);
-    const bool alphaChanged =
-        ui::SliderFloat("Alpha", &alpha, 0.0F, 1.0F, "%.2f");
     ui::SeparatorText("Material / Emission");
     const bool glowChanged = ui::ColorEdit3(
         "Glow Color", glowValues, ImGuiMCP::ImGuiColorEditFlags_NoInputs);
-    const bool emissiveSliderChanged = ui::SliderFloat(
-        "Emission Strength", &emissiveMult, 0.0F, 10.0F, "%.2f");
-    const bool emissiveInputChanged =
-        ui::InputFloat("Emission Strength Value", &emissiveMult, 0.0F, 0.0F, "%.3f");
+    const bool emissiveChanged = appearanceSliderWithInput(
+        materialSliderWidth,
+        "##AppearanceEmissiveSlider",
+        "Emission Strength",
+        emissiveMult,
+        0.0F,
+        10.0F,
+        "%.2f",
+        "%.3f");
     const auto controlRanges = editAppearanceControlRanges();
-    const bool glossinessSliderChanged = ui::SliderFloat(
-        "Glossiness", &glossiness, 0.0F, controlRanges.glossinessMax, "%.2f",
+    const bool glossinessChanged = appearanceSliderWithInput(
+        materialSliderWidth,
+        "##AppearanceGlossinessSlider",
+        "Glossiness",
+        glossiness,
+        0.0F,
+        controlRanges.glossinessMax,
+        "%.2f",
+        "%.3f",
         ImGuiMCP::ImGuiSliderFlags_Logarithmic);
-    const bool glossinessInputChanged =
-        ui::InputFloat("Glossiness Value", &glossiness, 0.0F, 0.0F, "%.3f");
-    const bool specularSliderChanged = ui::SliderFloat(
-        "Specular Strength", &specularStrength, 0.0F,
-        controlRanges.specularStrengthMax, "%.2f",
+    const bool specularChanged = appearanceSliderWithInput(
+        materialSliderWidth,
+        "##AppearanceSpecularSlider",
+        "Specular Strength",
+        specularStrength,
+        0.0F,
+        controlRanges.specularStrengthMax,
+        "%.2f",
+        "%.3f",
         ImGuiMCP::ImGuiSliderFlags_Logarithmic);
-    const bool specularInputChanged = ui::InputFloat(
-        "Specular Strength Value", &specularStrength, 0.0F, 0.0F, "%.3f");
-    const EditAppearanceFrameInteraction frameInteraction{
+    frameInteraction = EditAppearanceFrameInteraction{
         .appearanceChanged = colorChanged || alphaChanged || glowChanged ||
-            emissiveSliderChanged || emissiveInputChanged || glossinessSliderChanged ||
-            glossinessInputChanged || specularSliderChanged || specularInputChanged,
+            emissiveChanged || glossinessChanged || specularChanged,
         .color = tattooColorValue({
                 .red = colorValues[0],
                 .green = colorValues[1],
@@ -2961,13 +3122,14 @@ void renderEditAppearance(
         renderTextureSelector("Bump Texture", session->bumpOptions,
             session->edited.bump, false,
             &NativeSlotWorkflowModel::selectBumpTexture);
-        if (session->edited.glow != 0 || !session->edited.glowTexture.empty() ||
-            session->edited.emissiveMult != 1.0F) {
-            ImGuiMCP::SameLine();
+        const bool showGlowBadge = session->edited.glow != 0 ||
+            !session->edited.glowTexture.empty() || session->edited.emissiveMult != 1.0F;
+        const bool showBumpBadge = !session->edited.bump.empty();
+        if (showGlowBadge) {
             ui::TextUnformatted(tr("Glow"));
         }
-        if (!session->edited.bump.empty()) {
-            ImGuiMCP::SameLine();
+        if (showBumpBadge) {
+            if (showGlowBadge) ImGuiMCP::SameLine();
             ui::TextUnformatted(tr("Bump"));
         }
         if (shouldShowAppearanceTextureMetadata(session->edited.glowTexture)) {
@@ -2981,6 +3143,308 @@ void renderEditAppearance(
             ImGuiMCP::TextUnformatted(appearanceTextureMetadata(*session, false).data());
         }
     }
+                    ImGuiMCP::PopItemWidth();
+                }
+                ImGuiMCP::EndChild();
+                ImGuiMCP::EndTabItem();
+            }
+
+            if (showReactiveTab) {
+                const char* reactiveTabLabel = reactiveProfile.enabled
+                    ? "Reactive (On)###EditAppearanceReactiveTab"
+                    : "Reactive###EditAppearanceReactiveTab";
+                if (ui::BeginTabItem(reactiveTabLabel)) {
+                    if (ImGuiMCP::BeginChild(
+                            "EditAppearanceReactiveScroll",
+                            {0.0F, 0.0F},
+                            ImGuiMCP::ImGuiChildFlags_None,
+                            ImGuiMCP::ImGuiWindowFlags_None)) {
+                        ImGuiMCP::PushItemWidth(
+                            std::max(120.0F, ImGuiMCP::GetContentRegionAvail().x * 0.52F));
+                        ui::SeparatorText("Reactive / Arousal (SLO Aroused NG)");
+                        if (!reactiveCoordinator->isAvailable()) {
+                            ui::TextUnformatted(tr("SLO Aroused NG not detected (optional)."));
+                        } else {
+                            const auto currentArousal = reactiveCoordinator->playerArousal();
+                            if (!currentArousal) {
+                                reactiveCoordinator->requestArousalRefresh();
+                            }
+
+                            bool reactiveChanged = false;
+                            ImGuiMCP::BeginDisabled(!targetActionsEnabled ||
+                                !isAppearanceEditingEnabled(workflow.screen(), session));
+                            if (ui::Checkbox("React to SLO Aroused NG", &reactiveProfile.enabled)) {
+                                reactiveChanged = true;
+                            }
+                            if (currentArousal) {
+                                const float clampedArousal = std::clamp(*currentArousal, 0.0F, 100.0F);
+                                const float responsePct = reactive::normalizeArousal(
+                                    *currentArousal,
+                                    reactiveProfile.minArousal,
+                                    reactiveProfile.maxArousal) * 100.0F;
+                                ui::Text("Current arousal: %.1f | Response: %.0f%%",
+                                    clampedArousal, responsePct);
+                            } else {
+                                ui::TextUnformatted(tr("Current arousal: --"));
+                            }
+
+                            if (reactiveProfile.enabled) {
+                                const float reactiveAvailWidth = ImGuiMCP::GetContentRegionAvail().x;
+                                const float sliderWidth = std::max(96.0F, reactiveAvailWidth * 0.40F);
+                                constexpr float kCompactInputWidth = 72.0F;
+                                const auto reactiveSliderWithInput =
+                                    [sliderWidth](const char* sliderId,
+                                        const char* inputLabel,
+                                        float& value,
+                                        float minVal,
+                                        float maxVal,
+                                        const char* format) {
+                                        ImGuiMCP::SetNextItemWidth(sliderWidth);
+                                        const bool sliderChanged =
+                                            ui::SliderFloat(sliderId, &value, minVal, maxVal, format);
+                                        ImGuiMCP::SameLine();
+                                        ImGuiMCP::SetNextItemWidth(kCompactInputWidth);
+                                        const bool inputChanged =
+                                            ui::InputFloat(inputLabel, &value, 0.0F, 0.0F, format);
+                                        if (sliderChanged || inputChanged) {
+                                            value = std::clamp(value, minVal, maxVal);
+                                            return true;
+                                        }
+                                        return false;
+                                    };
+
+                                if (reactiveSliderWithInput(
+                                        "##ReactiveMinArousalSlider",
+                                        "Min Arousal",
+                                        reactiveProfile.minArousal,
+                                        0.0F,
+                                        100.0F,
+                                        "%.0f")) {
+                                    if (reactiveProfile.maxArousal < reactiveProfile.minArousal) {
+                                        reactiveProfile.maxArousal = reactiveProfile.minArousal;
+                                    }
+                                    reactiveChanged = true;
+                                }
+                                if (reactiveSliderWithInput(
+                                        "##ReactiveMaxArousalSlider",
+                                        "Max Arousal",
+                                        reactiveProfile.maxArousal,
+                                        0.0F,
+                                        100.0F,
+                                        "%.0f")) {
+                                    if (reactiveProfile.minArousal > reactiveProfile.maxArousal) {
+                                        reactiveProfile.minArousal = reactiveProfile.maxArousal;
+                                    }
+                                    reactiveChanged = true;
+                                }
+                                if (reactiveCoordinator->supportsArousalGain()) {
+                                    ImGuiMCP::SetNextItemWidth(sliderWidth);
+                                    const bool rateSliderChanged = ui::SliderFloat(
+                                        "##ReactiveArousalPerHourSlider",
+                                        &reactiveProfile.arousalPerHour,
+                                        0.0F,
+                                        50.0F,
+                                        "%.1f");
+                                    ImGuiMCP::SameLine();
+                                    ImGuiMCP::SetNextItemWidth(kCompactInputWidth);
+                                    const bool rateInputChanged = ui::InputFloat(
+                                        "Arousal / hour",
+                                        &reactiveProfile.arousalPerHour,
+                                        0.0F,
+                                        0.0F,
+                                        "%.1f");
+                                    if (rateSliderChanged || rateInputChanged) {
+                                        reactiveProfile.arousalPerHour = std::clamp(
+                                            reactiveProfile.arousalPerHour,
+                                            0.0F,
+                                            reactive::kMaxReactiveArousalPerHour);
+                                        reactiveChanged = true;
+                                    }
+                                }
+
+                                if (ui::Checkbox("Affect Color##Reactive", &reactiveProfile.affectColor)) {
+                                    reactiveChanged = true;
+                                }
+                                if (reactiveProfile.affectColor) {
+                                    const auto lowCol = tattooColorComponents(reactiveProfile.lowColor);
+                                    float lowColRgb[3]{lowCol.red, lowCol.green, lowCol.blue};
+                                    if (ui::ColorEdit3("Low Color##Reactive", lowColRgb,
+                                            ImGuiMCP::ImGuiColorEditFlags_NoInputs)) {
+                                        reactiveProfile.lowColor = tattooColorValue({
+                                            .red = lowColRgb[0], .green = lowColRgb[1], .blue = lowColRgb[2]});
+                                        reactiveChanged = true;
+                                    }
+                                    const auto highCol = tattooColorComponents(reactiveProfile.highColor);
+                                    float highColRgb[3]{highCol.red, highCol.green, highCol.blue};
+                                    if (ui::ColorEdit3("High Color##Reactive", highColRgb,
+                                            ImGuiMCP::ImGuiColorEditFlags_NoInputs)) {
+                                        reactiveProfile.highColor = tattooColorValue({
+                                            .red = highColRgb[0], .green = highColRgb[1], .blue = highColRgb[2]});
+                                        reactiveChanged = true;
+                                    }
+                                }
+
+                                if (ui::Checkbox("Affect Alpha##Reactive", &reactiveProfile.affectAlpha)) {
+                                    reactiveChanged = true;
+                                }
+                                if (reactiveProfile.affectAlpha) {
+                                    if (reactiveSliderWithInput(
+                                            "##ReactiveLowAlphaSlider",
+                                            "Low Alpha##Reactive",
+                                            reactiveProfile.lowAlpha,
+                                            0.0F,
+                                            1.0F,
+                                            "%.2f")) {
+                                        reactiveChanged = true;
+                                    }
+                                    if (reactiveSliderWithInput(
+                                            "##ReactiveHighAlphaSlider",
+                                            "High Alpha##Reactive",
+                                            reactiveProfile.highAlpha,
+                                            0.0F,
+                                            1.0F,
+                                            "%.2f")) {
+                                        reactiveChanged = true;
+                                    }
+                                }
+
+                                if (ui::Checkbox("Affect Glow##Reactive", &reactiveProfile.affectGlow)) {
+                                    reactiveChanged = true;
+                                }
+                                if (reactiveProfile.affectGlow) {
+                                    const auto lowGlow = tattooColorComponents(reactiveProfile.lowGlowColor);
+                                    float lowGlowRgb[3]{lowGlow.red, lowGlow.green, lowGlow.blue};
+                                    if (ui::ColorEdit3("Low Glow Color##Reactive", lowGlowRgb,
+                                            ImGuiMCP::ImGuiColorEditFlags_NoInputs)) {
+                                        reactiveProfile.lowGlowColor = tattooColorValue({
+                                            .red = lowGlowRgb[0], .green = lowGlowRgb[1], .blue = lowGlowRgb[2]});
+                                        reactiveChanged = true;
+                                    }
+                                    const auto highGlow = tattooColorComponents(reactiveProfile.highGlowColor);
+                                    float highGlowRgb[3]{highGlow.red, highGlow.green, highGlow.blue};
+                                    if (ui::ColorEdit3("High Glow Color##Reactive", highGlowRgb,
+                                            ImGuiMCP::ImGuiColorEditFlags_NoInputs)) {
+                                        reactiveProfile.highGlowColor = tattooColorValue({
+                                            .red = highGlowRgb[0], .green = highGlowRgb[1], .blue = highGlowRgb[2]});
+                                        reactiveChanged = true;
+                                    }
+                                    if (reactiveSliderWithInput(
+                                            "##ReactiveLowEmissionSlider",
+                                            "Low Emission##Reactive",
+                                            reactiveProfile.lowEmissiveMult,
+                                            0.0F,
+                                            reactive::kMaxReactiveEmissiveMult,
+                                            "%.2f")) {
+                                        reactiveChanged = true;
+                                    }
+                                    if (reactiveSliderWithInput(
+                                            "##ReactiveHighEmissionSlider",
+                                            "High Emission##Reactive",
+                                            reactiveProfile.highEmissiveMult,
+                                            0.0F,
+                                            reactive::kMaxReactiveEmissiveMult,
+                                            "%.2f")) {
+                                        reactiveChanged = true;
+                                    }
+                                }
+
+                                if (ui::Button("Reset Reactive Defaults")) {
+                                    reactiveProfile = reactive::makeDefaultReactiveProfile(reactiveBaseline);
+                                    reactiveProfile.enabled = true;
+                                    reactiveChanged = true;
+                                }
+                                ui::TextWrapped("Updates live in-game once Edit Appearance closes.");
+                            }
+                            ImGuiMCP::EndDisabled();
+
+                            if (reactiveChanged) {
+                                (void)reactiveCoordinator->setRule(reactive::ReactiveSlotRule{
+                                    .key = reactiveSlotKey,
+                                    .binding = reactiveBinding,
+                                    .profile = reactive::sanitizeReactiveProfile(reactiveProfile),
+                                });
+                            }
+                        }
+                        ImGuiMCP::PopItemWidth();
+                    }
+                    ImGuiMCP::EndChild();
+                    ImGuiMCP::EndTabItem();
+                }
+            }
+
+            if (ui::BeginTabItem("Presets##EditAppearanceTab")) {
+                if (ImGuiMCP::BeginChild(
+                        "EditAppearancePresetsScroll",
+                        {0.0F, 0.0F},
+                        ImGuiMCP::ImGuiChildFlags_None,
+                        ImGuiMCP::ImGuiWindowFlags_None)) {
+                    ui::SeparatorText("Appearance Preset");
+                    const char* selectedPresetLabel = hasSelectedAppearancePreset
+                        ? appearancePresets[*selectedAppearancePreset].name.c_str()
+                        : tr("Select preset");
+                    ImGuiMCP::BeginDisabled(appearancePresetPending || appearancePresets.empty());
+                    if (ui::BeginCombo("Preset", selectedPresetLabel)) {
+                        for (std::size_t index = 0; index < appearancePresets.size(); ++index) {
+                            const bool selected = selectedAppearancePreset == index;
+                            if (ImGuiMCP::Selectable(appearancePresets[index].name.c_str(), selected)) {
+                                workflow.selectAppearancePreset(index);
+                            }
+                            if (selected) {
+                                ImGuiMCP::SetItemDefaultFocus();
+                            }
+                        }
+                        ImGuiMCP::EndCombo();
+                    }
+                    ImGuiMCP::EndDisabled();
+
+                    ImGuiMCP::BeginDisabled(
+                        appearancePresetPending || !hasSelectedAppearancePreset || !targetActionsEnabled);
+                    if (ui::Button("Load")) {
+                        (void)workflow.loadAppearancePreset(
+                            appearancePresets[*selectedAppearancePreset]);
+                    }
+                    ImGuiMCP::EndDisabled();
+
+                    ImGuiMCP::SameLine();
+                    ImGuiMCP::BeginDisabled(appearancePresetPending || !targetActionsEnabled || !session);
+                    if (ui::Button("Save Preset")) {
+                        presetName.clear();
+                        pendingSavePresetPopup = true;
+                    }
+                    ImGuiMCP::EndDisabled();
+                    ImGuiMCP::SameLine();
+                    ImGuiMCP::BeginDisabled(
+                        appearancePresetPending || !hasSelectedAppearancePreset || !targetActionsEnabled);
+                    if (ui::Button("Manage")) {
+                        renamedPresetName = appearancePresets[*selectedAppearancePreset].name;
+                        pendingManagePresetPopup = true;
+                    }
+                    ImGuiMCP::EndDisabled();
+
+                    const auto statusMessage = appearancePresetStatusMessage(presetState);
+                    if (!statusMessage.empty()) {
+                        ui::TextUnformatted(tr(statusMessage.data()));
+                    }
+                    if (appearancePresetError) {
+                        const auto message = translatedFormat(
+                            "Appearance Presets: {}", appearancePresetError->message);
+                        ui::TextUnformatted(message.c_str());
+                        if (workflow.appearancePresetRetryAvailable()) {
+                            ImGuiMCP::SameLine();
+                            if (ui::Button("Retry##AppearancePreset")) {
+                                (void)workflow.retryAppearancePreset();
+                            }
+                        }
+                    }
+                }
+                ImGuiMCP::EndChild();
+                ImGuiMCP::EndTabItem();
+            }
+
+            ImGuiMCP::EndTabBar();
+        }
+    }
+    ImGuiMCP::EndChild();
 
     const auto teardown = [] {
         ImGuiMCP::End();
@@ -2990,45 +3454,7 @@ void renderEditAppearance(
         workflow,
         frameInteraction,
         teardown,
-        [&](const AppearanceThumbnailPresentation& thumbnailPresentation) {
-            const float footerHeight = ImGuiMCP::GetFrameHeightWithSpacing();
-            const auto available = ImGuiMCP::GetContentRegionAvail();
-            const auto thumbnailLayout = calculateEditAppearanceThumbnailLayout(
-                available.x, available.y, footerHeight);
-            ImGuiMCP::SetCursorPosX(
-                ImGuiMCP::GetCursorPosX() + thumbnailLayout.xOffset);
-            ImGuiMCP::PushStyleColor(
-                ImGuiMCP::ImGuiCol_ChildBg,
-                ImGuiMCP::ImVec4(0.08F, 0.08F, 0.08F, 1.0F));
-            if (ImGuiMCP::BeginChild(
-                    "EditAppearanceImage",
-                    {thumbnailLayout.size, thumbnailLayout.size},
-                    ImGuiMCP::ImGuiChildFlags_Border,
-                    ImGuiMCP::ImGuiWindowFlags_NoScrollbar |
-                        ImGuiMCP::ImGuiWindowFlags_NoScrollWithMouse)) {
-                if (session) {
-                    const core::TattooSlot editSlot{
-                        .index = session->slot,
-                        .occupancy = core::SlotOccupancy::slaveTats,
-                        .tattoo = core::TattooEntry{
-                            .texturePath = std::string(thumbnailPresentation.texturePath)},
-                    };
-                    renderSlotImage(
-                        editSlot,
-                        thumbnailViews,
-                        ImGuiMCP::GetContentRegionAvail(),
-                        backgroundMode,
-                        {
-                            thumbnailPresentation.color.red,
-                            thumbnailPresentation.color.green,
-                            thumbnailPresentation.color.blue,
-                            thumbnailPresentation.alpha,
-                        });
-                }
-            }
-            ImGuiMCP::EndChild();
-            ImGuiMCP::PopStyleColor();
-
+        [&](const AppearanceThumbnailPresentation&) {
             ImGuiMCP::SetCursorPosY(calculatePinnedFooterY(
                 ImGuiMCP::GetCursorPosY(),
                 ImGuiMCP::GetContentRegionAvail().y,
@@ -3086,7 +3512,8 @@ void renderEditAppearance(
                 ImGuiMCP::EndTable();
             }
 
-            teardown();
+            ImGuiMCP::End();
+            ImGuiMCP::PopStyleVar();
             // All actor-scoped rendering ends before an intent can reset the session.
             (void)applyEditAppearanceIntent(workflow, intent);
             (void)dispatchMenuCloseRequest(workflow, close);
@@ -3734,7 +4161,8 @@ void OfficialMenuFrameworkAdapter::renderFoundation(
     runtime::ThumbnailBackgroundSetting* backgroundSetting,
     runtime::TattoosPerRowSetting* tattoosPerRow,
     runtime::ThumbnailTierSetting* thumbnailTier,
-    runtime::ThumbnailCacheSetting* cacheSetting) {
+    runtime::ThumbnailCacheSetting* cacheSetting,
+    reactive::ReactiveTattooCoordinator* reactiveCoordinator) {
     g_renderMenuSide = side;
     static ThumbnailBackgroundMode sessionBackgroundMode = ThumbnailBackgroundMode::black;
     auto backgroundMode = backgroundSetting
@@ -3860,7 +4288,8 @@ void OfficialMenuFrameworkAdapter::renderFoundation(
     }
     if (workflow.screen() == SlotWorkflowScreen::editAppearance ||
         workflow.screen() == SlotWorkflowScreen::savingAppearance) {
-        renderEditAppearance(workflow, model, thumbnails, backgroundMode, close);
+        renderEditAppearance(
+            workflow, model, thumbnails, backgroundMode, close, reactiveCoordinator);
         dispatchCameraIntent();
         return;
     }

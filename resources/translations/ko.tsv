@@ -294,3 +294,29 @@ No unreferenced loose .dds files found.	참조되지 않은 루즈 .dds 파일�
 Report saved: SlaveTatsUI-AssetAudit.txt	보고서 저장됨: SlaveTatsUI-AssetAudit.txt
 Could not save verification report file.	검사 보고서 파일을 저장하지 못했습니다.
 Re-scan	다시 스캔
+Reactive / Arousal (SLO Aroused NG)	반응형 / 흥분도 (SLO Aroused NG)
+SLO Aroused NG not detected (optional).	SLO Aroused NG가 감지되지 않았습니다 (선택 사항).
+React to SLO Aroused NG	SLO Aroused NG에 반응
+Current arousal: %.1f | Response: %.0f%%	현재 흥분도: %.1f | 반응률: %.0f%%
+Current arousal: --	현재 흥분도: --
+Min Arousal	최소 흥분도
+Max Arousal	최대 흥분도
+Affect Glow	발광에 적용
+Low Glow Color	낮은 발광 색상
+High Glow Color	높은 발광 색상
+Low Emission	낮은 발광 강도
+High Emission	높은 발광 강도
+Affect Alpha	투명도에 적용
+Low Alpha	낮은 투명도
+High Alpha	높은 투명도
+Affect Color	색상에 적용
+Low Color	낮은 색상
+High Color	높은 색상
+Reset Reactive Defaults	반응형 기본값 초기화
+Updates live in-game once Edit Appearance closes.	외형 편집을 닫으면 게임 내에서 실시간으로 반영됩니다.
+{} / Slot {}	{} / 슬롯 {}
+Appearance	외형
+Presets	프리셋
+Reactive	반응형
+Reactive (On)	반응형 (켬)
+Arousal / hour	흥분도 / 시간

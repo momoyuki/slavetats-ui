@@ -125,6 +125,11 @@ set(headers
     src/native/NativeAssetAuditRuntime.h
     src/native/CacheBuildPerfLog.h
     src/native/D3D11NativeThumbnailSource.h
+    src/integrations/SLOArousedProvider.h
+    src/reactive/ReactiveTattooProfile.h
+    src/reactive/ReactiveTattooEvaluator.h
+    src/reactive/ReactiveSlotStore.h
+    src/reactive/ReactiveTattooCoordinator.h
     src/core/ITattooRuntime.h
     src/core/SlaveTatsService.h
     src/core/TattooModels.h
@@ -185,6 +190,10 @@ set(sources
     src/native/NativeThumbnailRuntime.cpp
     src/native/NativeAssetAuditRuntime.cpp
     src/native/D3D11NativeThumbnailSource.cpp
+    src/integrations/SLOArousedProvider.cpp
+    src/reactive/ReactiveTattooEvaluator.cpp
+    src/reactive/ReactiveSlotStore.cpp
+    src/reactive/ReactiveTattooCoordinator.cpp
     src/core/SlaveTatsService.cpp
     src/core/TattooLoadoutPlanner.cpp
     src/runtime/OverlaySlotConfiguration.cpp
@@ -541,6 +550,9 @@ if(BUILD_TESTING)
         src/native/NativeThumbnailController.cpp
         src/native/NativeThumbnailRuntime.cpp
         src/native/NativeAssetAuditRuntime.cpp
+        src/reactive/ReactiveTattooEvaluator.cpp
+        src/reactive/ReactiveSlotStore.cpp
+        src/reactive/ReactiveTattooCoordinator.cpp
         src/repository/TattooAssetAuditor.cpp
         src/repository/TattooRepository.cpp
         tests/native/OfficialMenuFrameworkAdapterTests.cpp
@@ -737,6 +749,17 @@ if(BUILD_TESTING)
     target_include_directories(NativeAssetAuditRuntimeTests PRIVATE src)
     add_test(NAME NativeAssetAuditRuntimeTests COMMAND NativeAssetAuditRuntimeTests)
     set_tests_properties(NativeAssetAuditRuntimeTests PROPERTIES TIMEOUT 30)
+
+    add_executable(ReactiveTattooTests
+        src/reactive/ReactiveTattooEvaluator.cpp
+        src/reactive/ReactiveSlotStore.cpp
+        src/reactive/ReactiveTattooCoordinator.cpp
+        tests/reactive/ReactiveTattooTests.cpp
+    )
+    target_include_directories(ReactiveTattooTests PRIVATE src)
+    target_link_libraries(ReactiveTattooTests PRIVATE nlohmann_json::nlohmann_json)
+    add_test(NAME ReactiveTattooTests COMMAND ReactiveTattooTests)
+    set_tests_properties(ReactiveTattooTests PROPERTIES TIMEOUT 30)
 
     add_executable(TextureResolverTests
         src/textures/TextureResolver.cpp
