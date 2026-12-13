@@ -294,3 +294,29 @@ No unreferenced loose .dds files found.	No unreferenced loose .dds files found.
 Report saved: SlaveTatsUI-AssetAudit.txt	Report saved: SlaveTatsUI-AssetAudit.txt
 Could not save verification report file.	Could not save verification report file.
 Re-scan	Re-scan
+Reactive / Arousal (SLO Aroused NG)	Reactive / Arousal (SLO Aroused NG)
+SLO Aroused NG not detected (optional).	SLO Aroused NG not detected (optional).
+React to SLO Aroused NG	React to SLO Aroused NG
+Current arousal: %.1f | Response: %.0f%%	Current arousal: %.1f | Response: %.0f%%
+Current arousal: --	Current arousal: --
+Min Arousal	Min Arousal
+Max Arousal	Max Arousal
+Affect Glow	Affect Glow
+Low Glow Color	Low Glow Color
+High Glow Color	High Glow Color
+Low Emission	Low Emission
+High Emission	High Emission
+Affect Alpha	Affect Alpha
+Low Alpha	Low Alpha
+High Alpha	High Alpha
+Affect Color	Affect Color
+Low Color	Low Color
+High Color	High Color
+Reset Reactive Defaults	Reset Reactive Defaults
+Updates live in-game once Edit Appearance closes.	Updates live in-game once Edit Appearance closes.
+{} / Slot {}	{} / Slot {}
+Appearance	Appearance
+Presets	Presets
+Reactive	Reactive
+Reactive (On)	Reactive (On)
+Arousal / hour	Arousal / hour

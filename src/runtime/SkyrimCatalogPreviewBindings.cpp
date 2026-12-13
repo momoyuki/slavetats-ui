@@ -8,6 +8,7 @@
 #include <SKSE/SKSE.h>
 #include <Windows.h>
 
+#include <cmath>
 #include <optional>
 #include <string>
 
@@ -153,6 +154,69 @@ CatalogPreviewVisualBindings makeSkyrimCatalogPreviewBindings(
             return access.write(target,value);
         },
     };
+}
+
+std::optional<reactive::ReactiveNodeTarget> resolveReactiveOverlayNode(
+    std::uint32_t actorFormId, core::TattooArea area, std::int32_t slot) {
+    if (REL::Module::IsVR() || !actorFormId || slot < 0) return std::nullopt;
+    auto* actor = RE::TESForm::LookupByID<RE::Actor>(actorFormId);
+    if (!actor || !actor->Is3DLoaded()) return std::nullopt;
+    auto* root = actor->Get3D();
+    const auto nodeName = native::catalogPreviewNodeName(area, slot);
+    if (!root || !nodeName) return std::nullopt;
+    auto* object = root->GetObjectByName(RE::BSFixedString(nodeName->c_str()));
+    auto* geometry = object ? object->AsGeometry() : nullptr;
+    auto* shader = geometry ? geometry->lightingShaderProp_cast() : nullptr;
+    auto* material = shader ? shader->material : nullptr;
+    if (!material || material->GetType() != RE::BSShaderMaterial::Type::kLighting ||
+        !shader->emissiveColor) {
+        return std::nullopt;
+    }
+    const auto feature = material->GetFeature();
+    if (feature != RE::BSShaderMaterial::Feature::kFaceGenRGBTint &&
+        feature != RE::BSShaderMaterial::Feature::kHairTint) {
+        return std::nullopt;
+    }
+    return reactive::ReactiveNodeTarget{
+        .actor = reinterpret_cast<std::uintptr_t>(actor),
+        .material = reinterpret_cast<std::uintptr_t>(material),
+        .nodeName = *nodeName,
+    };
+}
+
+bool writeReactiveOverlayScalars(
+    skee::OverrideInterface* interface,
+    const reactive::ReactiveNodeTarget& target,
+    const reactive::ReactiveVisualState& visual) {
+    if (!interface || !target.actor || !target.material || target.nodeName.empty()) {
+        return false;
+    }
+    if (!std::isfinite(visual.alpha) || !std::isfinite(visual.emissiveMult)) {
+        return false;
+    }
+    constexpr std::uint16_t kEmissiveColor = 0;
+    constexpr std::uint16_t kEmissiveMultiplier = 1;
+    constexpr std::uint16_t kTint = 7;
+    constexpr std::uint16_t kAlpha = 8;
+    constexpr std::uint8_t kScalar = 0xFF;
+
+    auto* const actorPtr = reinterpret_cast<void*>(target.actor);
+    const char* const node = target.nodeName.c_str();
+
+    // Write only non-persistent scalar shader properties; never touch glossiness or textures.
+    IntSetter tintSetter(visual.tint);
+    interface->SetNodeProperty(actorPtr, false, node, kTint, kScalar, tintSetter, true);
+
+    FloatSetter alphaSetter(visual.alpha);
+    interface->SetNodeProperty(actorPtr, false, node, kAlpha, kScalar, alphaSetter, true);
+
+    IntSetter glowSetter(visual.glow);
+    interface->SetNodeProperty(actorPtr, false, node, kEmissiveColor, kScalar, glowSetter, true);
+
+    FloatSetter emissiveSetter(visual.emissiveMult);
+    interface->SetNodeProperty(
+        actorPtr, false, node, kEmissiveMultiplier, kScalar, emissiveSetter, true);
+    return true;
 }
 
 // Called only by the scheduled Current Slots query. No scene pointers escape.

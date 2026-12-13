@@ -294,3 +294,29 @@ No unreferenced loose .dds files found.	未参照のルーズ.ddsファイルは
 Report saved: SlaveTatsUI-AssetAudit.txt	レポートを保存しました: SlaveTatsUI-AssetAudit.txt
 Could not save verification report file.	検証レポートファイルを保存できませんでした。
 Re-scan	再スキャン
+Reactive / Arousal (SLO Aroused NG)	リアクティブ / 興奮度 (SLO Aroused NG)
+SLO Aroused NG not detected (optional).	SLO Aroused NG が検出されませんでした (任意)。
+React to SLO Aroused NG	SLO Aroused NG に連動する
+Current arousal: %.1f | Response: %.0f%%	現在の興奮度: %.1f | 反応率: %.0f%%
+Current arousal: --	現在の興奮度: --
+Min Arousal	最小興奮度
+Max Arousal	最大興奮度
+Affect Glow	発光に連動
+Low Glow Color	低時の発光色
+High Glow Color	高時の発光色
+Low Emission	低時の発光強度
+High Emission	高時の発光強度
+Affect Alpha	不透明度に連動
+Low Alpha	低時の不透明度
+High Alpha	高時の不透明度
+Affect Color	色に連動
+Low Color	低時の色
+High Color	高時の色
+Reset Reactive Defaults	リアクティブ設定を初期化
+Updates live in-game once Edit Appearance closes.	外観の編集を閉じるとゲーム内でリアルタイム反映されます。
+{} / Slot {}	{} / スロット {}
+Appearance	外観
+Presets	プリセット
+Reactive	リアクティブ
+Reactive (On)	リアクティブ (有効)
+Arousal / hour	興奮度 / 時間

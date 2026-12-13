@@ -1763,7 +1763,8 @@ void nullSnapshotModelHasSafeEmptyPageWithoutImGui() {
         stui::runtime::ThumbnailBackgroundSetting*,
         stui::runtime::TattoosPerRowSetting*,
         stui::runtime::ThumbnailTierSetting*,
-        stui::runtime::ThumbnailCacheSetting*) =
+        stui::runtime::ThumbnailCacheSetting*,
+        stui::reactive::ReactiveTattooCoordinator*) =
         &stui::native::OfficialMenuFrameworkAdapter::renderFoundation;
     (void)render;
 }

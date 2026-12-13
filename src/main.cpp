@@ -16,6 +16,8 @@
 #include "native/NativeThumbnailRuntime.h"
 #include "native/NativeAssetAuditRuntime.h"
 #include "native/OfficialMenuFrameworkAdapter.h"
+#include "integrations/SLOArousedProvider.h"
+#include "reactive/ReactiveTattooCoordinator.h"
 #include "runtime/ApplicationRuntime.h"
 #include "runtime/SlaveTatsNgInterface.h"
 #include "runtime/SkeeCapabilityProbe.h"
@@ -73,6 +75,18 @@ std::unique_ptr<runtime::FavoriteStore> g_favoriteStore;
 std::unique_ptr<runtime::RecentTattooStore> g_recentTattooStore;
 std::unique_ptr<runtime::AppearancePresetStore> g_appearancePresetStore;
 std::unique_ptr<runtime::TattooLoadoutStore> g_tattooLoadoutStore;
+integrations::SkyrimSloArousedProvider g_sloArousedProvider;
+std::unique_ptr<reactive::ReactiveTattooCoordinator> g_reactiveCoordinator;
+std::atomic_bool g_reactiveEditOrPreviewPaused{};
+constexpr std::uint32_t kCoSaveUniqueId = 0x53545549u;            // 'STUI'
+constexpr std::uint32_t kCoSaveReactiveRecordType = 0x52454143u;  // 'REAC'
+constexpr std::uint32_t kCoSaveReactiveRecordVersion = 1u;
+
+void notifyReactivePlayerMutation(std::uint32_t actorFormId) {
+    if (actorFormId == reactive::kPlayerActorFormId && g_reactiveCoordinator) {
+        g_reactiveCoordinator->invalidateBaselines();
+    }
+}
 native::NativeSlotWorkflowRuntime g_nativeSlotWorkflowRuntime(
     g_nativeSlotWorkflow,
     native::NearbyActorRuntimeTag{},
@@ -91,13 +105,19 @@ native::NativeSlotWorkflowRuntime g_nativeSlotWorkflowRuntime(
         return result;
     },
     [](const core::ApplyTattooRequest& request) {
-        return g_applicationRuntime.service().applyToSlot(request);
+        auto result = g_applicationRuntime.service().applyToSlot(request);
+        if (result) notifyReactivePlayerMutation(request.actorFormId);
+        return result;
     },
     [](const core::RemoveTattooRequest& request) {
-        return g_applicationRuntime.service().removeFromSlot(request);
+        auto result = g_applicationRuntime.service().removeFromSlot(request);
+        if (result) notifyReactivePlayerMutation(request.actorFormId);
+        return result;
     },
     [](const core::UpdateTattooAppearanceRequest& request) {
-        return g_applicationRuntime.service().updateAppearance(request);
+        auto result = g_applicationRuntime.service().updateAppearance(request);
+        if (result) notifyReactivePlayerMutation(request.actorFormId);
+        return result;
     },
     [](const core::SetTattooLockedRequest& request) {
         return g_applicationRuntime.service().setTattooLocked(request);
@@ -185,7 +205,9 @@ native::NativeSlotWorkflowRuntime g_nativeSlotWorkflowRuntime(
         return g_applicationRuntime.service().previewLoadout(request);
     },
     [](const core::RestoreTattooLoadoutRequest& request) {
-        return g_applicationRuntime.service().restoreLoadout(request);
+        auto result = g_applicationRuntime.service().restoreLoadout(request);
+        if (result) notifyReactivePlayerMutation(request.actorFormId);
+        return result;
     },
     [](const core::RetryTattooLoadoutSynchronizationRequest& request) {
         return g_applicationRuntime.service().retryLoadoutSynchronization(request);
@@ -221,7 +243,9 @@ native::NativeSlotWorkflowRuntime g_nativeSlotWorkflowRuntime(
         return result;
     },
     [](const core::CatalogPreviewCommitRequest& request) {
-        return g_applicationRuntime.service().commitCatalogPreview(request);
+        auto result = g_applicationRuntime.service().commitCatalogPreview(request);
+        if (result) notifyReactivePlayerMutation(request.context.actorFormId);
+        return result;
     });
 
 void logMemoryStats(std::string_view event);
@@ -453,6 +477,8 @@ static void onSKSEMessage(SKSE::MessagingInterface::Message* msg) {
     case SKSE::MessagingInterface::kPreLoadGame:
     case SKSE::MessagingInterface::kNewGame:
         if (g_nativeMenu) g_nativeMenu->close();
+        g_reactiveEditOrPreviewPaused.store(false, std::memory_order_release);
+        if (g_reactiveCoordinator) g_reactiveCoordinator->onGameSessionReset();
         if (g_nativeThumbnailRuntime) {
             const auto stats = g_nativeThumbnailRuntime->memoryStats();
             if (stats.gpuCache.entries > 0 || stats.pinnedViews.entries > 0) {
@@ -463,6 +489,9 @@ static void onSKSEMessage(SKSE::MessagingInterface::Message* msg) {
         g_browserCameraCoordinator.resetGameSession();
         g_applicationRuntime.runtime().invalidateCatalogPreview();
         g_nativeSlotWorkflowRuntime.invalidateCatalogPreview();
+        break;
+    case SKSE::MessagingInterface::kPostLoadGame:
+        if (g_reactiveCoordinator) g_reactiveCoordinator->invalidateBaselines();
         break;
     case SKSE::MessagingInterface::kPostLoad:
         if (auto* messaging = SKSE::GetMessagingInterface()) {
@@ -510,6 +539,15 @@ static void onSKSEMessage(SKSE::MessagingInterface::Message* msg) {
                 static_cast<int>(capability),
                 capability == stui::runtime::skee::OverrideCapability::version2Detected,
                 interface != nullptr);
+            if (g_sloArousedProvider.probe()) {
+                logger::info(
+                    "SlaveTatsUI [Reactive] SLO Aroused NG detected (interfaceVersion={}, modVersion={}, dynamicEffects={})",
+                    g_sloArousedProvider.interfaceVersion(),
+                    g_sloArousedProvider.modVersion(),
+                    g_sloArousedProvider.supportsDynamicEffects());
+            } else {
+                logger::info("SlaveTatsUI [Reactive] SLO Aroused NG not detected (optional)");
+            }
             (void)SmoothCamAPI::RequestInterface(
                 messaging, SmoothCamAPI::InterfaceVersion::V3);
         }
@@ -761,6 +799,10 @@ static void onSKSEMessage(SKSE::MessagingInterface::Message* msg) {
             }
         }
         g_nativeSlotWorkflow.start();
+        if (g_reactiveCoordinator && g_reactiveCoordinator->isAvailable()) {
+            g_reactiveCoordinator->startBackgroundTimer(std::chrono::milliseconds(1000));
+            logger::info("SlaveTatsUI [Reactive] reactive tattoo coordinator ready (1000ms idle-sleeping timer)");
+        }
         break;
     }
 }
@@ -797,6 +839,59 @@ static void onJContainersMessage(SKSE::MessagingInterface::Message* msg) {
     if (!g_applicationRuntime.bindJContainers(root)) {
         logger::error("SlaveTatsUI: failed to initialize JContainers interface");
     }
+}
+
+// ── SKSE Co-Save serialization ────────────────────────────────────────────────
+
+static void onCoSaveSave(SKSE::SerializationInterface* a_intfc) {
+    if (!a_intfc || !g_reactiveCoordinator) return;
+    if (g_reactiveCoordinator->store().size() == 0) return;
+    const auto payload = g_reactiveCoordinator->store().serialize();
+    if (payload.empty() || payload.size() > reactive::ReactiveSlotStore::kMaxSerializedBytes) {
+        logger::warn("SlaveTatsUI [Reactive] skipped co-save write: payload size {} invalid", payload.size());
+        return;
+    }
+    if (!a_intfc->WriteRecord(
+            kCoSaveReactiveRecordType,
+            kCoSaveReactiveRecordVersion,
+            payload.data(),
+            static_cast<std::uint32_t>(payload.size()))) {
+        logger::warn("SlaveTatsUI [Reactive] failed to write co-save record");
+    }
+}
+
+static void onCoSaveLoad(SKSE::SerializationInterface* a_intfc) {
+    if (!a_intfc || !g_reactiveCoordinator) return;
+    g_reactiveCoordinator->store().clear();
+    std::uint32_t type = 0;
+    std::uint32_t version = 0;
+    std::uint32_t length = 0;
+    while (a_intfc->GetNextRecordInfo(type, version, length)) {
+        if (type != kCoSaveReactiveRecordType) continue;
+        if (version != kCoSaveReactiveRecordVersion ||
+            length == 0 ||
+            length > reactive::ReactiveSlotStore::kMaxSerializedBytes) {
+            logger::warn(
+                "SlaveTatsUI [Reactive] ignoring co-save record (version={}, length={})",
+                version, length);
+            continue;
+        }
+        std::string payload(length, '\0');
+        if (a_intfc->ReadRecordData(payload.data(), length) != length) {
+            logger::warn("SlaveTatsUI [Reactive] truncated co-save record (expected {} bytes)", length);
+            continue;
+        }
+        if (!g_reactiveCoordinator->store().deserialize(payload)) {
+            logger::warn("SlaveTatsUI [Reactive] failed to parse co-save reactive rules");
+        }
+    }
+    g_reactiveCoordinator->onCoSaveLoaded();
+}
+
+static void onCoSaveRevert(SKSE::SerializationInterface*) {
+    if (!g_reactiveCoordinator) return;
+    g_reactiveCoordinator->store().clear();
+    g_reactiveCoordinator->onGameSessionReset();
 }
 
 // ── Plugin entry ──────────────────────────────────────────────────────────────
@@ -900,8 +995,90 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse) {
     g_nativeSlotWorkflow.initializeAppearancePresets();
     g_nativeSlotWorkflow.initializeTattooLoadouts();
 
+    g_reactiveCoordinator = std::make_unique<reactive::ReactiveTattooCoordinator>(
+        g_sloArousedProvider,
+        reactive::ReactiveCoordinatorBindings{
+            .querySlotBaseline = [](std::uint32_t actorFormId, core::TattooArea area, std::int32_t slot) {
+                reactive::ReactiveBaselineLookupResult lookup{};
+                const auto slots = g_applicationRuntime.service().querySlots(actorFormId, area);
+                if (!slots) {
+                    lookup.status = reactive::ReactiveBaselineLookupStatus::unavailable;
+                    return lookup;
+                }
+                for (const auto& entry : slots->slots) {
+                    if (entry.index != slot) continue;
+                    if (entry.occupancy != core::SlotOccupancy::slaveTats || !entry.tattoo) {
+                        lookup.status = reactive::ReactiveBaselineLookupStatus::emptyOrReplaced;
+                        return lookup;
+                    }
+                    lookup.status = reactive::ReactiveBaselineLookupStatus::matched;
+                    lookup.binding = reactive::ReactiveTattooBinding{
+                        .domain = entry.tattoo->domain,
+                        .section = entry.tattoo->section,
+                        .name = entry.tattoo->name,
+                        .texturePath = entry.tattoo->texturePath,
+                    };
+                    lookup.visual = reactive::ReactiveVisualState{
+                        .tint = entry.tattoo->color,
+                        .alpha = entry.tattoo->alpha,
+                        .glow = entry.tattoo->glow,
+                        .emissiveMult = entry.tattoo->emissiveMult,
+                    };
+                    return lookup;
+                }
+                lookup.status = reactive::ReactiveBaselineLookupStatus::emptyOrReplaced;
+                return lookup;
+            },
+            .resolveNode = [](std::uint32_t actorFormId, core::TattooArea area, std::int32_t slot) {
+                if (!g_externalProbeInterface) {
+                    return std::optional<reactive::ReactiveNodeTarget>{};
+                }
+                return runtime::resolveReactiveOverlayNode(actorFormId, area, slot);
+            },
+            .writeScalars = [](const reactive::ReactiveNodeTarget& target,
+                                const reactive::ReactiveVisualState& visual) {
+                return runtime::writeReactiveOverlayScalars(g_externalProbeInterface, target, visual);
+            },
+            .isSlotPaused = [](std::uint32_t, core::TattooArea, std::int32_t) {
+                return g_reactiveEditOrPreviewPaused.load(std::memory_order_acquire);
+            },
+            .isVisualBackendReady = [] { return g_externalProbeInterface != nullptr; },
+            .isGameActive = [] {
+                auto* ui = RE::UI::GetSingleton();
+                return ui &&
+                    !ui->GameIsPaused() &&
+                    !ui->IsMenuOpen(RE::MainMenu::MENU_NAME) &&
+                    !ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME);
+            },
+            .scheduleOnGameThread = [](std::function<void()> task) {
+                if (auto* taskInterface = SKSE::GetTaskInterface()) {
+                    taskInterface->AddTask(std::move(task));
+                }
+            },
+        });
+
+    if (auto* serialization = SKSE::GetSerializationInterface()) {
+        serialization->SetUniqueID(kCoSaveUniqueId);
+        serialization->SetSaveCallback(onCoSaveSave);
+        serialization->SetLoadCallback(onCoSaveLoad);
+        serialization->SetRevertCallback(onCoSaveRevert);
+    } else {
+        logger::warn("SlaveTatsUI [Reactive] SKSE serialization interface unavailable; reactive rules will not persist across saves");
+    }
+
     static native::OfficialMenuFrameworkAdapter menuFrameworkAdapter;
     static native::NativeMenu nativeMenu([](native::NativeMenu& menu) {
+        static bool wasReactivePaused = false;
+        const bool paused =
+            g_nativeSlotWorkflow.screen() == native::SlotWorkflowScreen::editAppearance ||
+            g_nativeSlotWorkflow.screen() == native::SlotWorkflowScreen::savingAppearance ||
+            g_nativeSlotWorkflow.catalogPreviewContext().has_value();
+        g_reactiveEditOrPreviewPaused.store(paused, std::memory_order_release);
+        if (wasReactivePaused && !paused && g_reactiveCoordinator) {
+            g_reactiveCoordinator->invalidateBaselines();
+            g_reactiveCoordinator->requestArousalRefresh();
+        }
+        wasReactivePaused = paused;
         native::OfficialMenuFrameworkAdapter::renderFoundation(
             g_nativeSlotWorkflow,
             g_nativeSlotWorkflowRuntime,
@@ -924,7 +1101,8 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse) {
             g_thumbnailBackgroundSetting.get(),
             g_tattoosPerRowSetting.get(),
             g_thumbnailTierSetting.get(),
-            g_thumbnailCacheSetting.get());
+            g_thumbnailCacheSetting.get(),
+            g_reactiveCoordinator.get());
     }, [] {
         return native::OfficialMenuFrameworkAdapter::renderLauncher(
             *g_hotkeyBinding, *g_menuSideSetting, *g_thumbnailCacheSetting, *g_nativeThumbnailRuntime,
@@ -948,8 +1126,11 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse) {
     nativeMenu.setOpenCallback([] {
         g_nativeSlotWorkflow.resetSession();
         g_browserCameraCoordinator.setOpen(true);
+        if (g_reactiveCoordinator) g_reactiveCoordinator->requestArousalRefresh();
     });
     nativeMenu.setCloseCallback([] {
+        g_reactiveEditOrPreviewPaused.store(false, std::memory_order_release);
+        if (g_reactiveCoordinator) g_reactiveCoordinator->invalidateBaselines();
         g_browserCameraCoordinator.setOpen(false);
         if (g_nativeSlotWorkflowRuntime.closeCatalogPreview(false)) {
             g_nativeSlotWorkflowRuntime.pump();

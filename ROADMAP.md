@@ -226,7 +226,7 @@ visible beside it. The original vNext.5 acceptance used about six columns and
 2026-10-28 without numerical measurements). The 2026-12 tattoos-per-row follow-up
 supersedes that fixed density: player-chosen 3–8 columns (default 4), square
 cards, and an automatic/manual thumbnail tier with automatic disk-cache sizing.
-See `docs/plans/configurable-tattoos-per-row.md` and the Current gallery
+See `docs/superpowers/plans/archive/configurable-tattoos-per-row.md` and the Current gallery
 contract in `docs/superpowers/specs/2026-10-15-scrollable-tattoo-grid-design.md`.
 Code is on `main` via PR #30, #32, #33, and #35 (plan status synced in PR #36);
 in-game acceptance at 1080p / 1440p / 4K remains owner-gated. The catalog gallery
@@ -367,13 +367,47 @@ and [archived plan](docs/superpowers/plans/archive/2026-11-07-browser-performanc
 
 ## Approved follow-up — Configurable tattoos per row + thumbnail tier (2026-11-26)
 
-Owner decisions and plan: [configurable-tattoos-per-row](docs/plans/configurable-tattoos-per-row.md).
+Owner decisions and plan: [configurable-tattoos-per-row](docs/superpowers/plans/archive/configurable-tattoos-per-row.md).
 Phase 1 (3–8 cards per row, square cards) and Phase 2 (automatic/manual tier,
 automatic disk limit, no cache wipe on per-row change) are implemented on `main`
 via PR #30, followed by PR #32 (queue-rejection retry fix and spec sync), PR #33
 (Cancel Thumbnail Cache Build, Clear confirmation modal, busy-state control
 locking, skip of redundant post-store decode), PR #35 (stage timers and sampled
-SKSE logs for cache-build profiling), and PR #36 (plan status sync). Automated
-tests cover settings, tier policy, and cache build/cancel behavior. Milestone
-checkbox for full completion waits on the owner's in-game pass at 1080p, 1440p,
-and 4K.
+SKSE logs for cache-build profiling), PR #36 (plan status sync), PR #41 (~22x
+DDS resize speedup), PR #42 (Clear Cache modal layout), PR #43 (CommonLibSSE-NG
+v17 provenance tests), PR #44 (4-language localization sync), PR #45 (RAM/VRAM
+telemetry, GPU cache release on close/load, zero-copy DDS), and PR #46 (in-game
+Verify Tattoo Packs JSON/DDS auditor and Live Preview glossiness floor fix).
+Pre-releases `v1.9.0-beta.1` and `v1.9.0-beta.2` are published; final `v1.9.0`
+stable tagging awaits owner 1080p / 1440p / 4K acceptance.
+
+---
+
+## Active Milestone — Optional SLO Aroused NG Reactive Tattoos (2026-12-12)
+
+**Status:** In progress (MVP: Player per-slot reactive Glow + Alpha + Diffuse Color)
+
+**Plan:** [SLO Aroused NG Reactive Tattoos](docs/plans/SLO_AROUSED_INTEGRATION.md)
+
+Add an optional arousal-reactive tattoo subsystem backed by `SexlabArousedNG.dll`'s
+native C++ API (`SLA_GetInterfaceVersion`, `SLA_GetVersion`, `SLA_GetArousal`)
+resolved dynamically at runtime (no link dependency, no ESP/master).
+
+Approved MVP scope (owner decisions 2026-12-12):
+
+- **Actor scope:** Player first (NPC support deferred to a follow-up phase).
+- **Profile scope:** Per applied Player slot `(area, slot)`, bound to the applied
+  tattoo identity `(domain, section, name, texturePath)` so removing or replacing
+  the slot automatically detaches stale reactive rules.
+- **Persistence:** SKSE co-save serialization (`Save`/`Load`/`Revert`) per savegame,
+  never mutating third-party tattoo-pack JSONs or JContainers tattoo baselines.
+- **Visual effects:** Continuous interpolation across `minArousal`–`maxArousal` for
+  **Glow** (`glow` color + `emissiveMult`), **Alpha**, and **Diffuse Color**.
+- **Performance-first runtime:** Apply non-persistent scalar shader overrides via
+  SKEE `SetNodeProperty` (reusing `SkeeNodePropertyAccess`) on a low-frequency
+  background cadence (~1s, 0% CPU when no reactive slots are enabled, epsilon-gated,
+  automatic re-apply when 3D/material rebuilds, paused during Edit Appearance and
+  Catalog Preview) — avoiding periodic `synchronize_tattoos()` rebuilds and co-save
+  mutation.
+- **UI:** `Reactive / Arousal` controls inside `Edit Appearance` (with 4-language
+  localization), degrading cleanly when SLO Aroused NG is not installed.

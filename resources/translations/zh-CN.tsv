@@ -294,3 +294,29 @@ No unreferenced loose .dds files found.	未发现未引用的松散 .dds 文件�
 Report saved: SlaveTatsUI-AssetAudit.txt	报告已保存: SlaveTatsUI-AssetAudit.txt
 Could not save verification report file.	无法保存检查报告文件。
 Re-scan	重新扫描
+Reactive / Arousal (SLO Aroused NG)	动态响应 / 兴奋度 (SLO Aroused NG)
+SLO Aroused NG not detected (optional).	未检测到 SLO Aroused NG (可选)。
+React to SLO Aroused NG	响应 SLO Aroused NG
+Current arousal: %.1f | Response: %.0f%%	当前兴奋度: %.1f | 响应度: %.0f%%
+Current arousal: --	当前兴奋度: --
+Min Arousal	最小兴奋度
+Max Arousal	最大兴奋度
+Affect Glow	影响发光
+Low Glow Color	低值发光颜色
+High Glow Color	高值发光颜色
+Low Emission	低值发光强度
+High Emission	高值发光强度
+Affect Alpha	影响透明度
+Low Alpha	低值透明度
+High Alpha	高值透明度
+Affect Color	影响颜色
+Low Color	低值颜色
+High Color	高值颜色
+Reset Reactive Defaults	重置动态默认值
+Updates live in-game once Edit Appearance closes.	关闭外观编辑后将在游戏内实时生效。
+{} / Slot {}	{} / 槽位 {}
+Appearance	外观
+Presets	预设
+Reactive	动态响应
+Reactive (On)	动态响应 (开启)
+Arousal / hour	兴奋度 / 小时

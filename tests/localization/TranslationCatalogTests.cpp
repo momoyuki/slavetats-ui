@@ -58,6 +58,9 @@ int main(int argc, char** argv) {
                 expect(std::string(shipped.text(language, "Reset saved Player views")) != "Reset saved Player views", "reset views button translated");
                 expect(std::string(shipped.text(language, "Verify Tattoo Packs (JSON & DDS)")) != "Verify Tattoo Packs (JSON & DDS)", "verify tattoo packs button translated");
                 expect(std::string(shipped.text(language, "Report saved: SlaveTatsUI-AssetAudit.txt")) != "Report saved: SlaveTatsUI-AssetAudit.txt", "audit report saved notice translated");
+                expect(std::string(shipped.text(language, "Reactive / Arousal (SLO Aroused NG)")) != "Reactive / Arousal (SLO Aroused NG)", "reactive section title translated");
+                expect(std::string(shipped.text(language, "React to SLO Aroused NG")) != "React to SLO Aroused NG", "reactive checkbox translated");
+                expect(std::string(shipped.text(language, "Updates live in-game once Edit Appearance closes.")) != "Updates live in-game once Edit Appearance closes.", "reactive helper text translated");
             }
         }
         std::filesystem::remove_all(dir);
