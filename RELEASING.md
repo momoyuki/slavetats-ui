@@ -72,18 +72,15 @@ locally deployed binary. A release archive contains:
 
 ```text
 SlaveTatsUI/
-|-- SKSE/
-|   `-- Plugins/
-|       |-- SlaveTatsUI.dll
-|       `-- SlaveTatsUI/
-|           `-- translations/
-|               |-- en.tsv
-|               |-- zh-CN.tsv
-|               |-- ko.tsv
-|               `-- ja.tsv
-|-- LICENSE
-|-- THIRD_PARTY_NOTICES.md
-`-- README.md
+`-- SKSE/
+    `-- Plugins/
+        |-- SlaveTatsUI.dll
+        `-- SlaveTatsUI/
+            `-- translations/
+                |-- en.tsv
+                |-- zh-CN.tsv
+                |-- ko.tsv
+                `-- ja.tsv
 ```
 
 The four built-in catalogs are required. Packaging also includes additional

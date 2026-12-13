@@ -13,10 +13,7 @@ if ($AssetStem -notmatch '^SlaveTatsUI-[0-9A-Za-z.-]+$') {
 
 $workingDirectory = (Get-Location).Path
 $requiredInputs = @(
-    @{ Source = $DllPath; Destination = 'SKSE/Plugins/SlaveTatsUI.dll' },
-    @{ Source = 'LICENSE'; Destination = 'LICENSE' },
-    @{ Source = 'THIRD_PARTY_NOTICES.md'; Destination = 'THIRD_PARTY_NOTICES.md' },
-    @{ Source = 'README.md'; Destination = 'README.md' }
+    @{ Source = $DllPath; Destination = 'SKSE/Plugins/SlaveTatsUI.dll' }
 )
 
 foreach ($language in @('en', 'zh-CN', 'ko', 'ja')) {
