@@ -34,8 +34,11 @@ Install and enable all of these before loading SlaveTats UI:
 newer is optional. When installed, its **SlaveTatsUI > Tattoo Browser** tool
 opens the same native browser. FLICK does not replace SKSE Menu Framework.
 
-PrismaUI is not required by SlaveTats UI. It may remain installed if another
-mod uses it.
+**SLO Aroused NG** (`SexlabArousedNG.dll`) is also optional. When installed, the
+**Reactive** tab inside **Edit Appearance** unlocks per-slot arousal-reactive
+tattoos for the Player (dynamic Color, Alpha, Glow, and optional hourly arousal
+gain saved per savegame in the SKSE co-save). When absent, the reactive runtime
+stays disabled with zero background overhead.
 
 ## Installation
 
@@ -71,11 +74,15 @@ manage that Actor Target's current slots:
   filters narrow the catalog;
 - Favorites, six-entry area-scoped Recently Used lists, and ordered Appearance
   Presets speed up repeated work;
-- appearance controls provide debounced live preview with safe Save,
+- **Edit Appearance** organizes controls into three tabs (**Appearance**,
+  **Reactive**, and **Presets**) with debounced live preview, safe Save,
   Cancel/Close restoration, and synchronization-only retry;
 - the Browse gallery previews a tattoo only when clicked; hover shows a tooltip
   without changing the Actor, and Save Tattoo commits the selected draft;
-- Refresh reloads current slot state and Sync reapplies visual updates.
+- Refresh reloads current slot state and Sync reapplies visual updates;
+- **Verify Tattoo Packs (JSON & DDS)** in the launcher audits loose `.dds`
+  files and BSA-backed texture paths against installed tattoo JSON packs and
+  writes a summary report to `SlaveTatsUI-AssetAudit.txt`.
 
 The scrolling gallery requests thumbnails near visible rows. In the launcher,
 **Live Preview** toggles click-to-preview in the Browse gallery, **Tattoos per
@@ -91,10 +98,11 @@ for confirmation before removing cached files and clearing in-memory thumbnails
 (source tattoos are not deleted). While a cache build, cache clear, or disk
 limit update is running, thumbnail size, column count, disk cache limit, cache
 actions, and **Open Tattoo Browser** stay locked until the operation completes
-or is cancelled. The GPU cache is also bounded; missing textures render a
-placeholder rather than blocking the menu. Settings persist between game
-sessions. Reducing the disk limit evicts older cached files when needed; it does
-not change the GPU cache budget or the installed tattoo textures.
+or is cancelled. The GPU cache is also bounded and automatically released when closing the
+browser or loading a savegame; missing textures render a placeholder rather
+than blocking the menu. Settings persist between game sessions. Reducing the
+disk limit evicts older cached files when needed; it does not change the GPU
+cache budget or the installed tattoo textures.
 
 ## Pack-Declared Material Texture Choices
 

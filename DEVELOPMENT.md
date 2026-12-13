@@ -40,14 +40,14 @@ SlaveTatsRuntime     SlaveTatsService
 ```text
 include/                         External API headers
 src/core/                        Typed models, runtime port, and service
+src/integrations/                Optional third-party dynamic runtime bridges
+src/reactive/                    Reactive tattoo evaluator, co-save store, and coordinator
 src/runtime/                     Skyrim adapters and application ownership
-src/repository/                  Tattoo discovery, parsing, and querying
+src/repository/                  Tattoo discovery, parsing, auditing, and querying
 src/textures/                    DDS resolution, decoding, upload, and cache
 src/native/                      Workflow, thumbnails, and Menu Framework adapter
+resources/translations/          Built-in UTF-8 localization catalogs
 tests/                           Unit and integration-style executable tests
-docs/plans/                      Standalone implementation and handoff plans
-docs/superpowers/specs/          Approved design records
-docs/superpowers/plans/          Active and archived implementation plans
 ```
 
 ## Building
@@ -116,8 +116,10 @@ replace the hosted check. Release automation and versioning are documented in
 Search and filtering operate on metadata and never decode textures. The current
 catalog or slot view requests only visible thumbnails. Texture resolution checks
 loose files before the BSA resource reader, then DirectXTex decodes DDS bytes and
-the D3D11 uploader creates shader-resource views. The GPU cache holds up to 64
-entries within a 16 MiB uploaded-image budget and a two-minute idle lifetime.
+the D3D11 uploader creates shader-resource views. The GPU cache holds up to 64 entries within a 16 MiB uploaded-image budget,
+expires idle entries after two minutes, and is released automatically when
+closing the browser or loading a savegame. `[MemoryStats]` logs report process
+RAM/VRAM and cache usage at key lifecycle events.
 The launcher can prebuild reduced DDS thumbnails for the active pixel tier
 (`64–512` pixels in `64`-pixel steps, keyed with `thumbnail-v9:` and tagged
 `STUITH9`) into a bounded disk cache that defaults to Automatic (up to
