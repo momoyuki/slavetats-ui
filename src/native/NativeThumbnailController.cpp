@@ -1,6 +1,7 @@
 #include "native/NativeThumbnailController.h"
 
 #include <algorithm>
+#include <array>
 #include <limits>
 #include <ranges>
 #include <utility>
@@ -10,6 +11,28 @@ namespace {
 
 constexpr std::size_t kMaximumVisiblePaths = 96;
 constexpr std::size_t kMaximumLegacyPagePaths = 6;
+
+constexpr char canonicalizePathChar(const char ch) noexcept {
+    if (ch == '\\') return '/';
+    if (ch >= 'A' && ch <= 'Z') return static_cast<char>(ch - 'A' + 'a');
+    return ch;
+}
+
+bool equalsCanonicalPath(
+    const std::string_view rawPath,
+    const std::string_view alreadyCanonical) noexcept {
+    if (rawPath.size() != alreadyCanonical.size()) {
+        return false;
+    }
+    const char* a = rawPath.data();
+    const char* b = alreadyCanonical.data();
+    for (std::size_t i = 0; i < rawPath.size(); ++i) {
+        if (canonicalizePathChar(a[i]) != b[i]) {
+            return false;
+        }
+    }
+    return true;
+}
 
 bool sameRequest(
     const NativeThumbnailRequest& left,
@@ -38,14 +61,14 @@ void NativeThumbnailController::synchronize(
     std::span<const repository::TattooDefinition> entries,
     const NativeThumbnailCacheLookup& lookup) {
     std::vector<std::string> texturePaths;
-    texturePaths.reserve(kMaximumLegacyPagePaths);
+    texturePaths.reserve(std::min(entries.size(), kMaximumLegacyPagePaths));
     for (const auto& entry : entries) {
         if (texturePaths.size() == kMaximumLegacyPagePaths) {
             break;
         }
-        const auto texturePath = canonicalizeTexturePath(entry.texturePath);
+        auto texturePath = canonicalizeTexturePath(entry.texturePath);
         if (std::ranges::find(texturePaths, texturePath) == texturePaths.end()) {
-            texturePaths.push_back(texturePath);
+            texturePaths.push_back(std::move(texturePath));
         }
     }
 
@@ -56,15 +79,33 @@ void NativeThumbnailController::synchronize(
     NativeThumbnailEpoch epoch,
     std::span<const std::string> visibleTexturePaths,
     const NativeThumbnailCacheLookup& lookup) {
+    // Zero-allocation steady-state fast path when visible paths match current views in order.
+    {
+        std::scoped_lock lock(m_mutex);
+        if (m_epoch == epoch && !m_lookupPending &&
+            visibleTexturePaths.size() == m_views.size()) {
+            bool allMatch = true;
+            for (std::size_t i = 0; i < m_views.size(); ++i) {
+                if (!equalsCanonicalPath(visibleTexturePaths[i], m_views[i].texturePath)) {
+                    allMatch = false;
+                    break;
+                }
+            }
+            if (allMatch) {
+                return;
+            }
+        }
+    }
+
     std::vector<std::string> texturePaths;
-    texturePaths.reserve(kMaximumVisiblePaths);
+    texturePaths.reserve(std::min(visibleTexturePaths.size(), kMaximumVisiblePaths));
     for (const auto& path : visibleTexturePaths) {
         if (texturePaths.size() == kMaximumVisiblePaths) {
             break;
         }
-        const auto texturePath = canonicalizeTexturePath(path);
+        auto texturePath = canonicalizeTexturePath(path);
         if (std::ranges::find(texturePaths, texturePath) == texturePaths.end()) {
-            texturePaths.push_back(texturePath);
+            texturePaths.push_back(std::move(texturePath));
         }
     }
 
@@ -169,11 +210,19 @@ void NativeThumbnailController::synchronizeResources(NativeThumbnailEpoch epoch,
     std::vector<std::string> keys;
     std::unordered_map<std::string, core::TextureResource> identities;
     keys.reserve(resources.size());
+    identities.reserve(resources.size());
     for (const auto& resource : resources) {
-        const auto key = canonicalizeTexturePath(
-            std::string(resource.kind() == core::TextureResourceKind::external ? ":external:" : ":catalog:") + resource.path());
-        if (!identities.contains(key)) keys.push_back(key);
-        identities.insert_or_assign(key, resource);
+        const std::string_view prefix = resource.kind() == core::TextureResourceKind::external
+            ? ":external:" : ":catalog:";
+        std::string raw;
+        raw.reserve(prefix.size() + resource.path().size());
+        raw.append(prefix);
+        raw.append(resource.path());
+        auto key = canonicalizeTexturePath(raw);
+        auto [it, inserted] = identities.insert_or_assign(key, resource);
+        if (inserted) {
+            keys.push_back(std::move(key));
+        }
     }
     synchronize(epoch, keys, {});
     std::scoped_lock lock(m_mutex);
@@ -212,10 +261,10 @@ std::optional<NativeThumbnailRequest> NativeThumbnailController::takeNextRequest
 
 bool NativeThumbnailController::isCurrent(const NativeThumbnailRequest& request) const {
     std::scoped_lock lock(m_mutex);
-    NativeThumbnailRequest canonicalRequest = request;
-    canonicalRequest.texturePath = canonicalizeTexturePath(request.texturePath);
-    return m_inFlight && sameRequest(*m_inFlight, canonicalRequest) &&
-        canonicalRequest.generation == m_generation;
+    return m_inFlight &&
+        m_inFlight->generation == request.generation &&
+        request.generation == m_generation &&
+        equalsCanonicalPath(request.texturePath, m_inFlight->texturePath);
 }
 
 void NativeThumbnailController::complete(
@@ -288,13 +337,25 @@ std::vector<NativeThumbnailView> NativeThumbnailController::views() const {
 NativeThumbnailPinnedStats NativeThumbnailController::pinnedStats() const {
     std::scoped_lock lock(m_mutex);
     NativeThumbnailPinnedStats stats{};
-    std::unordered_set<const textures::D3D11Texture*> seen;
-    seen.reserve(m_views.size());
+    // m_views is bounded to kMaximumVisiblePaths (96), so a small stack array avoids heap allocs.
+    std::array<const textures::D3D11Texture*, kMaximumVisiblePaths> seen{};
+    std::size_t seenCount = 0;
     for (const auto& view : m_views) {
-        if (!view.texture) continue;
-        if (!seen.insert(view.texture.get()).second) continue;
+        const auto* ptr = view.texture.get();
+        if (!ptr) continue;
+        bool duplicate = false;
+        for (std::size_t i = 0; i < seenCount; ++i) {
+            if (seen[i] == ptr) {
+                duplicate = true;
+                break;
+            }
+        }
+        if (duplicate) continue;
+        if (seenCount < seen.size()) {
+            seen[seenCount++] = ptr;
+        }
         ++stats.entries;
-        const auto textureBytes = view.texture->byteSize;
+        const auto textureBytes = ptr->byteSize;
         if (textureBytes > std::numeric_limits<std::size_t>::max() - stats.bytes) {
             stats.bytes = std::numeric_limits<std::size_t>::max();
         } else {
@@ -345,13 +406,11 @@ void NativeThumbnailController::queueIfEligibleLocked(std::string_view texturePa
 }
 
 std::string NativeThumbnailController::canonicalizeTexturePath(std::string_view texturePath) {
-    std::string canonicalPath(texturePath);
-    for (char& character : canonicalPath) {
-        if (character == '\\') {
-            character = '/';
-        } else if (character >= 'A' && character <= 'Z') {
-            character = static_cast<char>(character - 'A' + 'a');
-        }
+    std::string canonicalPath(texturePath.size(), '\0');
+    const char* src = texturePath.data();
+    char* dst = canonicalPath.data();
+    for (std::size_t i = 0; i < texturePath.size(); ++i) {
+        dst[i] = canonicalizePathChar(src[i]);
     }
     return canonicalPath;
 }

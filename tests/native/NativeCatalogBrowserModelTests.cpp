@@ -456,6 +456,23 @@ void totalTextureCountMatchesCatalogWithoutCopyingDefinitions() {
         "expected totalTextureCount to match diskCacheBuildPaths().size()");
 }
 
+void favoriteHashIndexTracksInsertionsDuplicatesAndClears() {
+    auto a = tattoo("pack-a.json", "Marks", "Body", "Alpha", 0);
+    auto b = tattoo("pack-b.json", "Marks", "Body", "Beta", 1);
+    auto c = tattoo("pack-a.json", "Marks", "Body", "Alpha", 2, "custom");
+    TattooCatalogSnapshot current = snapshot({a, b, c});
+    NativeCatalogBrowserModel model([&current] { return current; });
+    model.refresh();
+
+    expect(!model.isFavorite(a) && !model.isFavorite(b), "empty favorites must return false");
+    const auto favA = stui::repository::favoriteIdentity(a);
+    model.setFavoriteIdentities({favA, favA});
+    expect(model.isFavorite(a) && !model.isFavorite(b) && !model.isFavorite(c),
+        "hashed favorite lookup must match exact 4-tuple including domain");
+    model.setFavoriteIdentities({});
+    expect(!model.isFavorite(a), "clearing favorites must clear hash index");
+}
+
 template <class Test>
 int run(std::string_view name, Test&& test) {
     try {
@@ -500,5 +517,7 @@ int main() {
         materialFiltersComposeAndPersistAcrossCatalogRefresh);
     failures += run("totalTextureCount matches catalog size",
         totalTextureCountMatchesCatalogWithoutCopyingDefinitions);
+    failures += run("favorite hash index tracks insertions, duplicates, and clears",
+        favoriteHashIndexTracksInsertionsDuplicatesAndClears);
     return failures == 0 ? 0 : 1;
 }

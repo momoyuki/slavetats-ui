@@ -12,14 +12,12 @@ namespace {
 
 constexpr int kRecentlyUsedVersion = 1;
 constexpr std::size_t kLegacyRecentTattooLimitPerArea = 10;
-constexpr std::array<std::string_view, 5> kIdentityFields{
-    "domain", "sourceId", "section", "name", "area"};
 
 ConfigError error(std::string message) {
     return ConfigError{.message = std::move(message)};
 }
 
-std::string_view areaName(const core::TattooArea area) {
+std::string_view areaName(const core::TattooArea area) noexcept {
     switch (area) {
     case core::TattooArea::body: return "Body";
     case core::TattooArea::face: return "Face";
@@ -29,7 +27,7 @@ std::string_view areaName(const core::TattooArea area) {
     return {};
 }
 
-std::optional<core::TattooArea> parseArea(const std::string_view value) {
+std::optional<core::TattooArea> parseArea(const std::string_view value) noexcept {
     if (value == "Body") return core::TattooArea::body;
     if (value == "Face") return core::TattooArea::face;
     if (value == "Hands") return core::TattooArea::hands;
@@ -37,10 +35,26 @@ std::optional<core::TattooArea> parseArea(const std::string_view value) {
     return std::nullopt;
 }
 
-bool hasCompleteIdentity(const repository::RecentTattooIdentity& identity) {
+bool hasCompleteIdentity(const repository::RecentTattooIdentity& identity) noexcept {
     return !identity.domain.empty() && !identity.sourceId.empty() &&
         !identity.section.empty() && !identity.name.empty() &&
         !areaName(identity.area).empty();
+}
+
+bool readNonEmptyString(
+    const nlohmann::json& obj,
+    const char* key,
+    std::string& out) {
+    const auto it = obj.find(key);
+    if (it == obj.end() || !it->is_string()) {
+        return false;
+    }
+    const auto& value = it->get_ref<const std::string&>();
+    if (value.empty()) {
+        return false;
+    }
+    out = value;
+    return true;
 }
 
 RecentTattooResult parseEntries(const nlohmann::json& entries) {
@@ -57,25 +71,21 @@ RecentTattooResult parseEntries(const nlohmann::json& entries) {
         if (!entry.is_object()) {
             return std::unexpected(error("Each Recently Used entry must be an object."));
         }
-        for (const auto field : kIdentityFields) {
-            const auto iterator = entry.find(field);
-            if (iterator == entry.end() || !iterator->is_string() ||
-                iterator->get_ref<const std::string&>().empty()) {
-                return std::unexpected(error(
-                    "Recently Used entries require non-empty string identity fields."));
-            }
+        repository::RecentTattooIdentity identity;
+        std::string areaStr;
+        if (!readNonEmptyString(entry, "domain", identity.domain) ||
+            !readNonEmptyString(entry, "sourceId", identity.sourceId) ||
+            !readNonEmptyString(entry, "section", identity.section) ||
+            !readNonEmptyString(entry, "name", identity.name) ||
+            !readNonEmptyString(entry, "area", areaStr)) {
+            return std::unexpected(error(
+                "Recently Used entries require non-empty string identity fields."));
         }
-        const auto area = parseArea(entry.at("area").get_ref<const std::string&>());
+        const auto area = parseArea(areaStr);
         if (!area) {
             return std::unexpected(error("Recently Used entry area is unsupported."));
         }
-        repository::RecentTattooIdentity identity{
-            .domain = entry.at("domain").get<std::string>(),
-            .sourceId = entry.at("sourceId").get<std::string>(),
-            .section = entry.at("section").get<std::string>(),
-            .name = entry.at("name").get<std::string>(),
-            .area = *area,
-        };
+        identity.area = *area;
         if (std::ranges::find(seen, identity) != seen.end()) {
             continue;
         }
@@ -135,11 +145,14 @@ RecentTattooResult RecentTattooStore::load() {
     if (!m_file) {
         return std::unexpected(error("Recently Used configuration is unavailable."));
     }
-    const auto config = m_file->read();
-    if (!config) {
-        return std::unexpected(config.error());
+    RecentTattooResult result;
+    const auto status = m_file->inspect([&](const nlohmann::json& config) {
+        result = readRecent(config);
+    });
+    if (!status) {
+        return std::unexpected(status.error());
     }
-    return readRecent(*config);
+    return result;
 }
 
 RecentTattooResult RecentTattooStore::record(

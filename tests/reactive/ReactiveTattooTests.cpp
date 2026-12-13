@@ -209,6 +209,23 @@ void testStoreSerializationAndValidation() {
     expect(!loaded.deserialize(R"({"version":99,"rules":[]})"), "unknown version rejected");
     expect(!loaded.deserialize(std::string(ReactiveSlotStore::kMaxSerializedBytes + 1, ' ')),
         "oversized payload rejected");
+
+    // Out-of-range keys & JSON string escaping round-trip cleanly.
+    expect(!loaded.find({static_cast<core::TattooArea>(99), 0}).has_value(),
+        "invalid area key in find() returns nullopt safely");
+    expect(!loaded.find({core::TattooArea::body, 64}).has_value(),
+        "out-of-range slot key in find() returns nullopt safely");
+    ReactiveSlotRule escapedRule = rule;
+    escapedRule.key = {core::TattooArea::face, 7};
+    escapedRule.binding.name = "Quote\"Backslash\\Tab\tEnd";
+    ReactiveSlotStore escapedStore;
+    expect(escapedStore.upsert(escapedRule), "upsert rule with JSON-escaped characters");
+    const std::string escapedJson = escapedStore.serialize();
+    ReactiveSlotStore escapedReloaded;
+    expect(escapedReloaded.deserialize(escapedJson), "escaped JSON round-trip succeeds");
+    const auto restoredEscaped = escapedReloaded.find(escapedRule.key);
+    expect(restoredEscaped && restoredEscaped->binding.name == escapedRule.binding.name,
+        "escaped characters survive round-trip identically");
 }
 
 void testCoordinatorLifecycleAndSafety() {

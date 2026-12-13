@@ -1,19 +1,29 @@
 #include "core/TattooLoadoutPlanner.h"
 
 #include <algorithm>
-#include <cctype>
-#include <map>
+#include <array>
+#include <bit>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 namespace stui::core {
 namespace {
 
 constexpr std::array<TattooArea, 4> kAreaOrder{
     TattooArea::body, TattooArea::face, TattooArea::hands, TattooArea::feet};
+constexpr std::uint32_t kEmptySlot = std::numeric_limits<std::uint32_t>::max();
 
-int areaIndex(const TattooArea area) {
+constexpr char foldAsciiLower(const char ch) noexcept {
+    return (ch >= 'A' && ch <= 'Z') ? static_cast<char>(ch + ('a' - 'A')) : ch;
+}
+
+[[nodiscard]] constexpr int areaIndex(const TattooArea area) noexcept {
     switch (area) {
     case TattooArea::body: return 0;
     case TattooArea::face: return 1;
@@ -23,46 +33,127 @@ int areaIndex(const TattooArea area) {
     return 4;
 }
 
-std::string folded(std::string_view value) {
-    std::string result;
-    result.reserve(value.size());
-    for (const unsigned char character : value) {
-        result.push_back(static_cast<char>(std::tolower(character)));
+[[nodiscard]] int parseAreaIndexFolded(const std::string_view area) noexcept {
+    if (area.size() == 4) {
+        const char c0 = foldAsciiLower(area[0]);
+        const char c1 = foldAsciiLower(area[1]);
+        const char c2 = foldAsciiLower(area[2]);
+        const char c3 = foldAsciiLower(area[3]);
+        if (c0 == 'b' && c1 == 'o' && c2 == 'd' && c3 == 'y') return 0;
+        if (c0 == 'f' && c1 == 'a' && c2 == 'c' && c3 == 'e') return 1;
+        if (c0 == 'f' && c1 == 'e' && c2 == 'e' && c3 == 't') return 3;
+        return -1;
     }
-    return result;
+    if (area.size() == 5) {
+        if (foldAsciiLower(area[0]) == 'h' &&
+            foldAsciiLower(area[1]) == 'a' &&
+            foldAsciiLower(area[2]) == 'n' &&
+            foldAsciiLower(area[3]) == 'd' &&
+            foldAsciiLower(area[4]) == 's') {
+            return 2;
+        }
+    }
+    return -1;
 }
 
-bool areaMatches(const TattooEntry& tattoo, const TattooArea area) {
-    static constexpr std::array<std::string_view, 4> names{"body", "face", "hands", "feet"};
-    return folded(tattoo.area) == names[areaIndex(area)];
+[[nodiscard]] std::size_t hashStringView(const std::string_view value) noexcept {
+    std::uint64_t h = 14695981039346656037ULL;
+    for (const unsigned char ch : value) {
+        h ^= ch;
+        h *= 1099511628211ULL;
+    }
+    return static_cast<std::size_t>(h);
 }
 
-bool identityMatches(const TattooEntry& current, const TattooLoadoutEntry& desired) {
-    return current.domain == desired.domain && current.section == desired.section &&
-        current.name == desired.name;
+[[nodiscard]] std::size_t hashCombine(const std::size_t seed, const std::size_t val) noexcept {
+    return seed ^ (val + 0x9e3779b97f4a7c15ULL + (seed << 6) + (seed >> 2));
 }
 
-bool appearanceMatches(const TattooEntry& current, const TattooLoadoutEntry& desired) {
+[[nodiscard]] std::size_t hashAvailableKey(
+    const std::string_view domain,
+    const std::string_view section,
+    const std::string_view name,
+    const int areaIdx) noexcept {
+    std::size_t h = hashStringView(domain);
+    h = hashCombine(h, hashStringView(section));
+    h = hashCombine(h, hashStringView(name));
+    h = hashCombine(h, static_cast<std::size_t>(areaIdx) * 0x9e3779b97f4a7c15ULL);
+    return h;
+}
+
+bool identityMatches(const TattooEntry& current, const TattooLoadoutEntry& desired) noexcept {
+    return current.name == desired.name &&
+        current.section == desired.section &&
+        current.domain == desired.domain;
+}
+
+bool appearanceMatches(const TattooEntry& current, const TattooLoadoutEntry& desired) noexcept {
     return current.color == desired.color && current.alpha == desired.alpha &&
         current.glow == desired.glow && current.emissiveMult == desired.emissiveMult &&
         current.glossiness == desired.glossiness &&
         current.specularStrength == desired.specularStrength;
 }
 
-bool availableContains(
-    const std::vector<TattooEntry>& available,
-    const TattooLoadoutEntry& desired) {
-    return std::ranges::any_of(available, [&](const TattooEntry& candidate) {
-        return identityMatches(candidate, desired) && areaMatches(candidate, desired.area);
-    });
-}
+struct AvailableIndex {
+    const std::vector<TattooEntry>& available;
+    std::vector<int> parsedAreas;
+    std::vector<std::uint32_t> buckets;
 
-const TattooSlot* findSlot(const TattooSlots& snapshot, const std::int32_t index) {
-    const auto found = std::ranges::find_if(snapshot.slots, [&](const TattooSlot& slot) {
-        return slot.index == index;
-    });
-    return found == snapshot.slots.end() ? nullptr : &*found;
-}
+    explicit AvailableIndex(const std::vector<TattooEntry>& entries)
+        : available(entries) {
+        const std::size_t n = entries.size();
+        if (n == 0) return;
+        parsedAreas.resize(n);
+        const std::size_t cap = std::bit_ceil(std::max<std::size_t>(n * 2, 16));
+        const std::size_t mask = cap - 1;
+        buckets.assign(cap, kEmptySlot);
+
+        for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(n); ++i) {
+            const auto& e = entries[i];
+            const int aIdx = parseAreaIndexFolded(e.area);
+            parsedAreas[i] = aIdx;
+            if (aIdx < 0) continue;
+            std::size_t slot = hashAvailableKey(e.domain, e.section, e.name, aIdx) & mask;
+            while (buckets[slot] != kEmptySlot) {
+                const std::uint32_t existingIdx = buckets[slot];
+                const auto& ex = entries[existingIdx];
+                if (parsedAreas[existingIdx] == aIdx &&
+                    ex.name == e.name && ex.section == e.section && ex.domain == e.domain) {
+                    // Keep first occurrence to match std::ranges::find_if semantics.
+                    goto next_entry;
+                }
+                slot = (slot + 1) & mask;
+            }
+            buckets[slot] = i;
+        next_entry:;
+        }
+    }
+
+    [[nodiscard]] const TattooEntry* find(
+        const TattooLoadoutEntry& desired,
+        const int desiredAreaIdx) const noexcept {
+        if (buckets.empty() || desiredAreaIdx < 0 || desiredAreaIdx >= 4) {
+            return nullptr;
+        }
+        const std::size_t mask = buckets.size() - 1;
+        std::size_t slot = hashAvailableKey(
+            desired.domain, desired.section, desired.name, desiredAreaIdx) & mask;
+        while (true) {
+            const std::uint32_t idx = buckets[slot];
+            if (idx == kEmptySlot) return nullptr;
+            if (parsedAreas[idx] == desiredAreaIdx && identityMatches(available[idx], desired)) {
+                return &available[idx];
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+};
+
+struct DesiredSlotBinding {
+    std::int32_t slot{-1};
+    const TattooLoadoutEntry* desired{};
+    const TattooEntry* resolvedDefinition{};
+};
 
 TattooLoadoutBlocker blocker(
     const TattooLoadoutBlockerCode code,
@@ -77,14 +168,50 @@ TattooLoadoutBlocker blocker(
 TattooLoadoutPlanResult planTattooLoadout(const TattooLoadoutPlanningInput& input) {
     TattooLoadoutPlan plan{.actorFormId = input.actorFormId};
     std::vector<TattooLoadoutBlocker> blockers;
-    std::map<std::pair<int, std::int32_t>, const TattooLoadoutEntry*> desiredBySlot;
+
+    // Track per-area desired entries in flat arrays (eliminating std::map allocations)
+    // and guard against invalid out-of-range TattooArea enum values.
+    std::array<std::vector<DesiredSlotBinding>, 4> desiredByArea;
+    std::vector<std::pair<int, std::int32_t>> invalidAreaPositions;
 
     for (const auto& desired : input.loadout.entries) {
-        const bool inserted = desiredBySlot.emplace(
-            std::pair{areaIndex(desired.area), desired.slot}, &desired).second;
-        if (!inserted) {
+        const int aIdx = areaIndex(desired.area);
+        if (aIdx < 0 || aIdx >= 4) {
+            bool duplicate = false;
+            for (const auto& pos : invalidAreaPositions) {
+                if (pos.first == static_cast<int>(desired.area) && pos.second == desired.slot) {
+                    duplicate = true;
+                    break;
+                }
+            }
+            if (duplicate) {
+                blockers.push_back(blocker(TattooLoadoutBlockerCode::duplicatePosition,
+                    desired.area, desired.slot, "Loadout contains duplicate area and slot entries."));
+            } else {
+                invalidAreaPositions.emplace_back(static_cast<int>(desired.area), desired.slot);
+            }
+            blockers.push_back(blocker(TattooLoadoutBlockerCode::areaMismatch,
+                desired.area, desired.slot, "Loadout target area is invalid."));
+            continue;
+        }
+
+        auto& areaBindings = desiredByArea[static_cast<std::size_t>(aIdx)];
+        bool duplicate = false;
+        for (const auto& existing : areaBindings) {
+            if (existing.slot == desired.slot) {
+                duplicate = true;
+                break;
+            }
+        }
+        if (duplicate) {
             blockers.push_back(blocker(TattooLoadoutBlockerCode::duplicatePosition,
                 desired.area, desired.slot, "Loadout contains duplicate area and slot entries."));
+        } else {
+            areaBindings.push_back(DesiredSlotBinding{
+                .slot = desired.slot,
+                .desired = &desired,
+                .resolvedDefinition = nullptr,
+            });
         }
     }
 
@@ -101,28 +228,76 @@ TattooLoadoutPlanResult planTattooLoadout(const TattooLoadoutPlanningInput& inpu
         }
     }
 
+    // Build O(1) available catalog lookup only if there are desired loadout entries.
+    const bool hasDesired = !input.loadout.entries.empty();
+    std::optional<AvailableIndex> availableIndex;
+    if (hasDesired) {
+        availableIndex.emplace(input.available);
+    }
+
+    // Build sorted per-area slot index views once (avoids deep-copying TattooSlots).
+    std::array<std::vector<const TattooSlot*>, 4> sortedSlotsByArea;
+    for (std::size_t area = 0; area < input.slots.size(); ++area) {
+        const auto& slots = input.slots[area].slots;
+        auto& ordered = sortedSlotsByArea[area];
+        ordered.reserve(slots.size());
+        for (const auto& slot : slots) {
+            ordered.push_back(&slot);
+        }
+        std::ranges::sort(ordered, {}, [](const TattooSlot* s) { return s->index; });
+    }
+
+    const auto hasSlotInArea = [&](const std::size_t area, const std::int32_t slotIndex) noexcept -> bool {
+        const auto& ordered = sortedSlotsByArea[area];
+        const auto it = std::ranges::lower_bound(
+            ordered, slotIndex, {}, [](const TattooSlot* s) { return s->index; });
+        return it != ordered.end() && (*it)->index == slotIndex;
+    };
+
     for (const auto& desired : input.loadout.entries) {
-        const auto& snapshot = input.slots[areaIndex(desired.area)];
+        const int aIdx = areaIndex(desired.area);
+        if (aIdx < 0 || aIdx >= 4) {
+            continue;
+        }
+        const auto areaU = static_cast<std::size_t>(aIdx);
+        const auto& snapshot = input.slots[areaU];
         if (desired.slot < 0 || desired.slot >= snapshot.configuredCount ||
-            !findSlot(snapshot, desired.slot)) {
+            !hasSlotInArea(areaU, desired.slot)) {
             blockers.push_back(blocker(TattooLoadoutBlockerCode::invalidSlot,
                 desired.area, desired.slot, "Loadout target slot is not configured."));
             continue;
         }
-        if (!availableContains(input.available, desired)) {
+        const TattooEntry* resolved = availableIndex ? availableIndex->find(desired, aIdx) : nullptr;
+        if (!resolved) {
             blockers.push_back(blocker(TattooLoadoutBlockerCode::missingTattoo,
                 desired.area, desired.slot, "Loadout tattoo is not installed."));
+        } else {
+            for (auto& binding : desiredByArea[areaU]) {
+                if (binding.desired == &desired) {
+                    binding.resolvedDefinition = resolved;
+                    break;
+                }
+            }
         }
     }
 
     for (std::size_t area = 0; area < input.slots.size(); ++area) {
         const auto expectedArea = kAreaOrder[area];
-        const auto& snapshot = input.slots[area];
-        auto orderedSlots = snapshot.slots;
-        std::ranges::sort(orderedSlots, {}, &TattooSlot::index);
-        for (const auto& slot : orderedSlots) {
-            const auto desired = desiredBySlot.find(std::pair{static_cast<int>(area), slot.index});
-            const auto* after = desired == desiredBySlot.end() ? nullptr : desired->second;
+        auto& areaBindings = desiredByArea[area];
+        std::ranges::sort(areaBindings, {}, &DesiredSlotBinding::slot);
+
+        std::size_t bindCursor = 0;
+        for (const TattooSlot* slotPtr : sortedSlotsByArea[area]) {
+            const auto& slot = *slotPtr;
+            while (bindCursor < areaBindings.size() && areaBindings[bindCursor].slot < slot.index) {
+                ++bindCursor;
+            }
+            const DesiredSlotBinding* binding =
+                (bindCursor < areaBindings.size() && areaBindings[bindCursor].slot == slot.index)
+                ? &areaBindings[bindCursor]
+                : nullptr;
+            const TattooLoadoutEntry* after = binding ? binding->desired : nullptr;
+
             if (slot.occupancy == SlotOccupancy::external) {
                 if (after) {
                     blockers.push_back(blocker(TattooLoadoutBlockerCode::externalConflict,
@@ -133,8 +308,9 @@ TattooLoadoutPlanResult planTattooLoadout(const TattooLoadoutPlanningInput& inpu
                 continue;
             }
 
-            const TattooEntry* before = slot.occupancy == SlotOccupancy::slaveTats && slot.tattoo ?
-                &*slot.tattoo : nullptr;
+            const TattooEntry* before = slot.occupancy == SlotOccupancy::slaveTats && slot.tattoo
+                ? &*slot.tattoo
+                : nullptr;
             std::optional<TattooLoadoutActionKind> kind;
             if (!before && after) {
                 kind = TattooLoadoutActionKind::add;
@@ -160,16 +336,11 @@ TattooLoadoutPlanResult planTattooLoadout(const TattooLoadoutPlanningInput& inpu
                 .before = before ? std::optional<TattooEntry>(*before) : std::nullopt,
                 .after = after ? std::optional<TattooLoadoutEntry>(*after) : std::nullopt,
             });
-            if (after) {
-                const auto definition = std::ranges::find_if(input.available, [&](const auto& candidate) {
-                    return identityMatches(candidate, *after) && areaMatches(candidate, after->area);
-                });
-                if (definition != input.available.end()) {
-                    auto resolved = *definition;
-                    resolved.runtimeHandle = 0;
-                    resolved.slot = -1;
-                    plan.actions.back().resolvedDefinition = std::move(resolved);
-                }
+            if (binding && binding->resolvedDefinition) {
+                auto resolved = *binding->resolvedDefinition;
+                resolved.runtimeHandle = 0;
+                resolved.slot = -1;
+                plan.actions.back().resolvedDefinition = std::move(resolved);
             }
         }
     }

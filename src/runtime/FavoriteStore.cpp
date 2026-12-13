@@ -1,7 +1,6 @@
 #include "runtime/FavoriteStore.h"
 
 #include <algorithm>
-#include <array>
 #include <string_view>
 #include <tuple>
 #include <utility>
@@ -12,23 +11,37 @@ namespace stui::runtime {
 namespace {
 
 constexpr int kFavoritesVersion = 1;
-constexpr std::array<std::string_view, 4> kIdentityFields{
-    "domain", "sourceId", "section", "name"};
 
 ConfigError error(std::string message) {
     return ConfigError{.message = std::move(message)};
 }
 
-bool hasCompleteIdentity(const repository::FavoriteIdentity& identity) {
+bool hasCompleteIdentity(const repository::FavoriteIdentity& identity) noexcept {
     return !identity.domain.empty() && !identity.sourceId.empty() &&
         !identity.section.empty() && !identity.name.empty();
 }
 
 bool identityLess(
     const repository::FavoriteIdentity& left,
-    const repository::FavoriteIdentity& right) {
+    const repository::FavoriteIdentity& right) noexcept {
     return std::tie(left.domain, left.sourceId, left.section, left.name) <
         std::tie(right.domain, right.sourceId, right.section, right.name);
+}
+
+bool readNonEmptyString(
+    const nlohmann::json& obj,
+    const char* key,
+    std::string& out) {
+    const auto it = obj.find(key);
+    if (it == obj.end() || !it->is_string()) {
+        return false;
+    }
+    const auto& value = it->get_ref<const std::string&>();
+    if (value.empty()) {
+        return false;
+    }
+    out = value;
+    return true;
 }
 
 void normalize(FavoriteList& favorites) {
@@ -36,38 +49,45 @@ void normalize(FavoriteList& favorites) {
     favorites.erase(std::unique(favorites.begin(), favorites.end()), favorites.end());
 }
 
-FavoriteResult parseEntries(const nlohmann::json& entries) {
+struct ParsedFavorites {
+    FavoriteList list;
+    bool alreadyCanonical{true};
+};
+
+std::expected<ParsedFavorites, ConfigError> parseEntries(const nlohmann::json& entries) {
     if (!entries.is_array()) {
         return std::unexpected(error("Favorites entries must be an array."));
     }
 
-    FavoriteList favorites;
-    favorites.reserve(entries.size());
+    ParsedFavorites parsed;
+    parsed.list.reserve(entries.size());
     for (const auto& entry : entries) {
         if (!entry.is_object()) {
             return std::unexpected(error("Each favorite entry must be an object."));
         }
-        for (const auto field : kIdentityFields) {
-            const auto iterator = entry.find(field);
-            if (iterator == entry.end() || !iterator->is_string() || iterator->get_ref<const std::string&>().empty()) {
-                return std::unexpected(error("Favorite entries require non-empty string identity fields."));
-            }
+        repository::FavoriteIdentity id;
+        if (!readNonEmptyString(entry, "domain", id.domain) ||
+            !readNonEmptyString(entry, "sourceId", id.sourceId) ||
+            !readNonEmptyString(entry, "section", id.section) ||
+            !readNonEmptyString(entry, "name", id.name)) {
+            return std::unexpected(error("Favorite entries require non-empty string identity fields."));
         }
-        favorites.push_back(repository::FavoriteIdentity{
-            .domain = entry.at("domain").get<std::string>(),
-            .sourceId = entry.at("sourceId").get<std::string>(),
-            .section = entry.at("section").get<std::string>(),
-            .name = entry.at("name").get<std::string>(),
-        });
+        if (parsed.alreadyCanonical && !parsed.list.empty() &&
+            !identityLess(parsed.list.back(), id)) {
+            parsed.alreadyCanonical = false;
+        }
+        parsed.list.push_back(std::move(id));
     }
-    normalize(favorites);
-    return favorites;
+    if (!parsed.alreadyCanonical) {
+        normalize(parsed.list);
+    }
+    return parsed;
 }
 
-FavoriteResult readFavorites(const nlohmann::json& config) {
+std::expected<ParsedFavorites, ConfigError> readFavorites(const nlohmann::json& config) {
     const auto iterator = config.find("favorites");
     if (iterator == config.end()) {
-        return FavoriteList{};
+        return ParsedFavorites{.list = {}, .alreadyCanonical = false};
     }
     if (!iterator->is_object()) {
         return std::unexpected(error("Favorites configuration must be an object."));
@@ -105,11 +125,19 @@ FavoriteResult FavoriteStore::load() {
     if (!m_file) {
         return std::unexpected(error("Favorites configuration is unavailable."));
     }
-    const auto config = m_file->read();
-    if (!config) {
-        return std::unexpected(config.error());
+    FavoriteResult result;
+    const auto status = m_file->inspect([&](const nlohmann::json& config) {
+        auto parsed = readFavorites(config);
+        if (!parsed) {
+            result = std::unexpected(std::move(parsed.error()));
+        } else {
+            result = std::move(parsed->list);
+        }
+    });
+    if (!status) {
+        return std::unexpected(status.error());
     }
-    return readFavorites(*config);
+    return result;
 }
 
 FavoriteResult FavoriteStore::setFavorite(
@@ -122,28 +150,68 @@ FavoriteResult FavoriteStore::setFavorite(
         return std::unexpected(error("Favorite identity fields must be non-empty."));
     }
 
+    // Fast path: verify on-disk config under lock without deep-copying JSON when already canonical and unchanged.
+    {
+        std::optional<FavoriteResult> fastResult;
+        const auto inspectStatus = m_file->inspect([&](const nlohmann::json& config) {
+            auto parsed = readFavorites(config);
+            if (!parsed) {
+                fastResult = std::unexpected(std::move(parsed.error()));
+                return;
+            }
+            if (!parsed->alreadyCanonical) {
+                return;
+            }
+            const auto& favorites = parsed->list;
+            const auto pos = std::lower_bound(
+                favorites.begin(), favorites.end(), identity, identityLess);
+            const bool exists = (pos != favorites.end() && *pos == identity);
+            if ((enabled && exists) || (!enabled && !exists)) {
+                fastResult = std::move(parsed->list);
+            }
+        });
+        if (!inspectStatus) {
+            return std::unexpected(inspectStatus.error());
+        }
+        if (fastResult) {
+            return std::move(*fastResult);
+        }
+    }
+
     FavoriteList committed;
     const auto updated = m_file->update([&](nlohmann::json& config) -> ConfigUpdateResult {
-        auto favorites = readFavorites(config);
-        if (!favorites) {
-            return std::unexpected(favorites.error());
+        auto parsed = readFavorites(config);
+        if (!parsed) {
+            return std::unexpected(std::move(parsed.error()));
         }
 
-        const auto found = std::find(favorites->begin(), favorites->end(), identity);
-        if (enabled && found == favorites->end()) {
-            favorites->push_back(identity);
-        } else if (!enabled && found != favorites->end()) {
-            favorites->erase(found);
+        auto& favorites = parsed->list;
+        const auto pos = std::lower_bound(
+            favorites.begin(), favorites.end(), identity, identityLess);
+        const bool exists = (pos != favorites.end() && *pos == identity);
+
+        bool mutated = false;
+        if (enabled && !exists) {
+            favorites.insert(pos, identity);
+            mutated = true;
+        } else if (!enabled && exists) {
+            favorites.erase(pos);
+            mutated = true;
         }
-        normalize(*favorites);
+
+        // Skip rebuilding the JSON array when persisted state is already canonical and unchanged.
+        if (!mutated && parsed->alreadyCanonical) {
+            committed = std::move(favorites);
+            return {};
+        }
 
         auto& storedFavorites = config["favorites"];
         if (!storedFavorites.is_object()) {
             storedFavorites = nlohmann::json::object();
         }
         storedFavorites["version"] = kFavoritesVersion;
-        storedFavorites["entries"] = serializeEntries(*favorites);
-        committed = std::move(*favorites);
+        storedFavorites["entries"] = serializeEntries(favorites);
+        committed = std::move(favorites);
         return {};
     });
     if (!updated) {

@@ -7,25 +7,43 @@
 namespace stui::reactive {
 namespace {
 
-float clampFinite(float value, float lo, float hi, float fallback) noexcept {
+inline float clampFinite(const float value, const float lo, const float hi, const float fallback) noexcept {
     if (!std::isfinite(value)) return fallback;
-    return std::clamp(value, lo, hi);
+    return value < lo ? lo : (value > hi ? hi : value);
 }
 
-std::int32_t clampRgb(std::int32_t rgb) noexcept {
-    return std::clamp(rgb, 0, 0xFFFFFF);
+inline std::int32_t clampRgb(const std::int32_t rgb) noexcept {
+    return rgb < 0 ? 0 : (rgb > 0xFFFFFF ? 0xFFFFFF : rgb);
 }
 
-int channelDiff(std::int32_t left, std::int32_t right, int shift) noexcept {
+inline std::int32_t interpolateClampedRgb(
+    const std::int32_t low,
+    const std::int32_t high,
+    const float factor) noexcept {
+    const int r0 = (low >> 16) & 0xFF;
+    const int g0 = (low >> 8) & 0xFF;
+    const int b0 = low & 0xFF;
+    const int r1 = (high >> 16) & 0xFF;
+    const int g1 = (high >> 8) & 0xFF;
+    const int b1 = high & 0xFF;
+    // Both endpoints are in [0, 255] and factor is in [0, 1], so the sum is always >= 0;
+    // + 0.5F truncation matches std::lround (round half away from zero) without CRT calls.
+    const auto r = static_cast<std::int32_t>(static_cast<float>(r0) + static_cast<float>(r1 - r0) * factor + 0.5F);
+    const auto g = static_cast<std::int32_t>(static_cast<float>(g0) + static_cast<float>(g1 - g0) * factor + 0.5F);
+    const auto b = static_cast<std::int32_t>(static_cast<float>(b0) + static_cast<float>(b1 - b0) * factor + 0.5F);
+    return (std::clamp(r, 0, 255) << 16) | (std::clamp(g, 0, 255) << 8) | std::clamp(b, 0, 255);
+}
+
+inline int channelDiff(const std::int32_t left, const std::int32_t right, const int shift) noexcept {
     const int a = (left >> shift) & 0xFF;
     const int b = (right >> shift) & 0xFF;
     return a > b ? a - b : b - a;
 }
 
-bool equalsFoldedPath(std::string_view left, std::string_view right) noexcept {
+bool equalsFoldedPath(const std::string_view left, const std::string_view right) noexcept {
     if (left.size() != right.size()) return false;
     for (std::size_t i = 0; i < left.size(); ++i) {
-        auto fold = [](char ch) noexcept {
+        auto fold = [](const char ch) noexcept {
             if (ch == '/') return '\\';
             if (ch >= 'A' && ch <= 'Z') return static_cast<char>(ch - 'A' + 'a');
             return ch;
@@ -35,11 +53,11 @@ bool equalsFoldedPath(std::string_view left, std::string_view right) noexcept {
     return true;
 }
 
-bool equalsFoldedAscii(std::string_view left, std::string_view right) noexcept {
+bool equalsFoldedAscii(const std::string_view left, const std::string_view right) noexcept {
     if (left.size() != right.size()) return false;
     for (std::size_t i = 0; i < left.size(); ++i) {
-        auto fold = [](char ch) noexcept {
-            return ch >= 'A' && ch <= 'Z' ? static_cast<char>(ch - 'A' + 'a') : ch;
+        auto fold = [](const char ch) noexcept {
+            return (ch >= 'A' && ch <= 'Z') ? static_cast<char>(ch - 'A' + 'a') : ch;
         };
         if (fold(left[i]) != fold(right[i])) return false;
     }
@@ -70,7 +88,7 @@ ReactiveTattooProfile sanitizeReactiveProfile(ReactiveTattooProfile profile) noe
     return profile;
 }
 
-float normalizeArousal(float arousal, float minArousal, float maxArousal) noexcept {
+float normalizeArousal(const float arousal, const float minArousal, const float maxArousal) noexcept {
     if (!std::isfinite(arousal)) return 0.0F;
     const float clamped = std::clamp(arousal, 0.0F, 100.0F);
     const float lo = clampFinite(minArousal, 0.0F, 100.0F, 0.0F);
@@ -81,44 +99,50 @@ float normalizeArousal(float arousal, float minArousal, float maxArousal) noexce
     return std::clamp((clamped - lo) / (hi - lo), 0.0F, 1.0F);
 }
 
-std::int32_t interpolateColorRgb(std::int32_t lowRgb, std::int32_t highRgb, float t) noexcept {
+std::int32_t interpolateColorRgb(
+    const std::int32_t lowRgb,
+    const std::int32_t highRgb,
+    const float t) noexcept {
     const float factor = clampFinite(t, 0.0F, 1.0F, 0.0F);
-    const auto low = clampRgb(lowRgb);
-    const auto high = clampRgb(highRgb);
-    const auto lerpChannel = [factor](int a, int b) noexcept -> std::int32_t {
-        const float value = static_cast<float>(a) + (static_cast<float>(b - a) * factor);
-        return std::clamp(static_cast<std::int32_t>(std::lround(value)), 0, 255);
-    };
-    const auto r = lerpChannel((low >> 16) & 0xFF, (high >> 16) & 0xFF);
-    const auto g = lerpChannel((low >> 8) & 0xFF, (high >> 8) & 0xFF);
-    const auto b = lerpChannel(low & 0xFF, high & 0xFF);
-    return (r << 16) | (g << 8) | b;
+    return interpolateClampedRgb(clampRgb(lowRgb), clampRgb(highRgb), factor);
 }
 
 ReactiveVisualState evaluateReactiveVisual(
     const ReactiveVisualState& baseline,
-    const ReactiveTattooProfile& rawProfile,
-    float arousal) noexcept {
-    const auto profile = sanitizeReactiveProfile(rawProfile);
+    const ReactiveTattooProfile& profile,
+    const float arousal) noexcept {
     ReactiveVisualState result = baseline;
     if (!profile.enabled) {
         return result;
     }
 
-    const float t = normalizeArousal(arousal, profile.minArousal, profile.maxArousal);
+    const float lo = clampFinite(profile.minArousal, 0.0F, 100.0F, 40.0F);
+    const float hi = std::max(lo, clampFinite(profile.maxArousal, 0.0F, 100.0F, 100.0F));
+    float t = 0.0F;
+    if (std::isfinite(arousal)) {
+        const float clamped = std::clamp(arousal, 0.0F, 100.0F);
+        if (hi <= lo) {
+            t = clamped >= hi ? 1.0F : 0.0F;
+        } else {
+            t = std::clamp((clamped - lo) / (hi - lo), 0.0F, 1.0F);
+        }
+    }
+
     if (profile.affectGlow) {
-        result.glow = interpolateColorRgb(profile.lowGlowColor, profile.highGlowColor, t);
-        result.emissiveMult = std::clamp(
-            profile.lowEmissiveMult + (profile.highEmissiveMult - profile.lowEmissiveMult) * t,
-            0.0F, kMaxReactiveEmissiveMult);
+        result.glow = interpolateClampedRgb(
+            clampRgb(profile.lowGlowColor), clampRgb(profile.highGlowColor), t);
+        const float lowE = clampFinite(profile.lowEmissiveMult, 0.0F, kMaxReactiveEmissiveMult, 0.0F);
+        const float highE = clampFinite(profile.highEmissiveMult, 0.0F, kMaxReactiveEmissiveMult, 1.5F);
+        result.emissiveMult = std::clamp(lowE + (highE - lowE) * t, 0.0F, kMaxReactiveEmissiveMult);
     }
     if (profile.affectAlpha) {
-        result.alpha = std::clamp(
-            profile.lowAlpha + (profile.highAlpha - profile.lowAlpha) * t,
-            0.0F, 1.0F);
+        const float lowA = clampFinite(profile.lowAlpha, 0.0F, 1.0F, 0.25F);
+        const float highA = clampFinite(profile.highAlpha, 0.0F, 1.0F, 1.0F);
+        result.alpha = std::clamp(lowA + (highA - lowA) * t, 0.0F, 1.0F);
     }
     if (profile.affectColor) {
-        result.tint = interpolateColorRgb(profile.lowColor, profile.highColor, t);
+        result.tint = interpolateClampedRgb(
+            clampRgb(profile.lowColor), clampRgb(profile.highColor), t);
     }
     return result;
 }

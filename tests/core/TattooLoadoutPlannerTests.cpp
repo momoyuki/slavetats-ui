@@ -202,6 +202,22 @@ void rejectsDuplicateDesiredPosition() {
     expect(!result, "duplicate desired area and slot must reject the whole plan");
 }
 
+void rejectsInvalidAreaEnumWithoutOutOfBoundsAccess() {
+    auto request = input(TattooLoadout{
+        .name = "InvalidArea",
+        .entries = {
+            desired("OutOfRange", static_cast<TattooArea>(99), 0),
+        },
+    });
+    request.available = {tattoo("OutOfRange")};
+
+    const auto result = planTattooLoadout(request);
+
+    expect(!result && !result.error().empty() &&
+            result.error().front().code == TattooLoadoutBlockerCode::areaMismatch,
+        "invalid TattooArea enum must produce an areaMismatch blocker instead of OOB indexing");
+}
+
 template <class Test>
 int run(const std::string_view name, Test&& test) {
     try {
@@ -226,5 +242,7 @@ int main() {
         lockedMutationRejectsButUnchangedLockedSlotPasses);
     failures += run("rejects snapshot mismatches", rejectsActorAndAreaSnapshotMismatch);
     failures += run("rejects duplicate desired position", rejectsDuplicateDesiredPosition);
+    failures += run("rejects invalid area enum without out-of-bounds access",
+        rejectsInvalidAreaEnumWithoutOutOfBoundsAccess);
     return failures == 0 ? 0 : 1;
 }

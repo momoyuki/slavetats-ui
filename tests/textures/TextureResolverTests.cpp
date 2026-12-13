@@ -317,6 +317,21 @@ void rejectsOversizedLooseFileBeforeRead() {
         "oversized loose DDS must fail before allocating file contents");
 }
 
+void rejectsDotOnlyAndShortExternalEdgeCases() {
+    expect(TextureResolver::normalize(".") == std::unexpected(TextureResolveError::invalidPath),
+        "single dot path must be rejected");
+    expect(TextureResolver::normalize("././") == std::unexpected(TextureResolveError::invalidPath),
+        "dot-only segments must be rejected");
+    expect(TextureResolver::normalize("Pack/./Sub//mark.dds") == "Pack\\Sub\\mark.dds",
+        "redundant slashes and dot segments must collapse cleanly");
+    expect(TextureResolver::normalizeExternal("textures/.dds") ==
+            std::unexpected(TextureResolveError::invalidPath),
+        "nameless .dds external texture must be rejected");
+    expect(TextureResolver::normalizeExternal("actors/") ==
+            std::unexpected(TextureResolveError::invalidPath),
+        "directory-only actors/ path must be rejected");
+}
+
 template <class Test>
 int run(std::string_view name, Test&& test) {
     try {
@@ -361,5 +376,8 @@ int main() {
     failures += run(
         "redirected loose path falls back to archive resolution",
         redirectedLoosePathFallsBackToArchiveResolution);
+    failures += run(
+        "rejects dot-only and short external edge cases",
+        rejectsDotOnlyAndShortExternalEdgeCases);
     return failures == 0 ? 0 : 1;
 }

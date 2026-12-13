@@ -117,6 +117,16 @@ void malformedFileIsReportedWithoutOverwritingBytes() {
         "expected malformed configuration bytes to remain recoverable");
 }
 
+void directoryAtConfigPathReturnsErrorWithoutThrowing() {
+    TemporaryDirectory directory;
+    const auto dirAsFile = directory.path() / "not_a_file";
+    std::filesystem::create_directories(dirAsFile);
+    stui::runtime::PluginConfigFile file(dirAsFile);
+
+    const auto readResult = file.read();
+    expect(!readResult, "directory at config path must return ConfigError rather than throwing");
+}
+
 template <class Test>
 int run(std::string_view name, Test&& test) {
     try {
@@ -137,5 +147,7 @@ int main() {
     failures += run("missing file reads without creating", missingFileReadsAsEmptyObjectWithoutCreatingIt);
     failures += run("updates preserve existing and unknown keys", updatesPreserveExistingAndUnknownKeys);
     failures += run("malformed file preserves bytes", malformedFileIsReportedWithoutOverwritingBytes);
+    failures += run("directory at config path returns error without throwing",
+        directoryAtConfigPathReturnsErrorWithoutThrowing);
     return failures == 0 ? 0 : 1;
 }
