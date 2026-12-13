@@ -47,7 +47,3 @@ recoverable.
    catalog interaction on the Player.
 6. Open **Choose NPC**, choose a loaded Actor, confirm its identity
    is shown, and verify its slots load without changing the Player.
-
-An old browser-view directory or legacy thumbnail cache may be removed manually
-from this mod after backing it up. The plugin neither reads nor deletes those
-paths.

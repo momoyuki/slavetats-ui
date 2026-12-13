@@ -59,3 +59,7 @@ _Avoid_: Tattoo preset, Actor preset, appearance loadout
 **Tattoo Loadout**:
 A persistent, globally shared, named snapshot of SlaveTats-managed slot assignments (up to 20 saved loadouts in `SlaveTatsUI.json` via `TattooLoadoutStore`). Each entry captures a unique `(area, slot)` across Body, Face, Hands, and Feet with its tattoo identity (`domain`, `section`, `name`) and six appearance values (`color`, `alpha`, `glow`, `emissiveMult`, `glossiness`, `specularStrength`). Restoring a loadout checks for missing tattoos and locked or external slot conflicts before modifying SlaveTats-managed slots, and leaves external overlays untouched.
 _Avoid_: Appearance preset, per-Actor savegame state
+
+**Reactive Tattoo Rule**:
+An optional, savegame-scoped per-slot Player rule stored in the SKSE co-save (`'STUI'` / `'REAC'`) and bound to an applied tattoo identity `(domain, section, name, texturePath)`. When SLO Aroused NG (`SexlabArousedNG.dll`) is installed, active rules drive non-persistent SKEE scalar shader overrides (Color, Alpha, Glow) and optional per-slot hourly arousal effects without modifying tattoo-pack JSONs or JContainers baselines. Rules detach automatically if the slot is cleared or replaced.
+_Avoid_: Static appearance override, pack metadata mutation
