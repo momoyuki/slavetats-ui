@@ -1,6 +1,8 @@
 #include "native/NativeCatalogBrowserModel.h"
+#include "repository/AsciiFold.h"
 
 #include <algorithm>
+#include <bit>
 #include <limits>
 #include <string_view>
 #include <utility>
@@ -8,25 +10,24 @@
 namespace stui::native {
 namespace {
 
-bool equalsFoldedASCII(std::string_view left, std::string_view right) {
-    return left.size() == right.size() && std::ranges::equal(
-        left,
-        right,
-        [](char leftCharacter, char rightCharacter) {
-            const auto fold = [](char character) {
-                return character >= 'A' && character <= 'Z'
-                    ? static_cast<char>(character + ('a' - 'A'))
-                    : character;
-            };
-            return fold(leftCharacter) == fold(rightCharacter);
-        });
-}
-
 template <class Range, class Projection>
 bool containsFolded(const Range& values, std::string_view value, Projection projection) {
     return std::ranges::any_of(values, [&](const auto& candidate) {
-        return equalsFoldedASCII(std::invoke(projection, candidate), value);
+        return repository::detail::equalsFoldedAscii(std::invoke(projection, candidate), value);
     });
+}
+
+[[nodiscard]] std::size_t hashFavoriteIdentityParts(
+    const std::string_view domain,
+    const std::string_view sourceId,
+    const std::string_view section,
+    const std::string_view name) noexcept {
+    namespace d = repository::detail;
+    std::size_t h = d::hashStringView(domain);
+    h = d::hashCombine(h, d::hashStringView(sourceId));
+    h = d::hashCombine(h, d::hashStringView(section));
+    h = d::hashCombine(h, d::hashStringView(name));
+    return h;
 }
 
 }  // namespace
@@ -148,6 +149,7 @@ void NativeCatalogBrowserModel::setFavoriteIdentities(
         return;
     }
     m_favoriteIdentities = std::move(identities);
+    rebuildFavoriteIndex();
     if (m_favoritesOnly) {
         m_filter.favoriteIdentities = m_favoriteIdentities;
         m_contextualFacetsDirty = true;
@@ -254,7 +256,18 @@ const repository::TattooPage& NativeCatalogBrowserModel::page() const noexcept {
     return m_page;
 }
 
-const repository::TattooPage& NativeCatalogBrowserModel::scrollPage() const noexcept {
+const repository::TattooPage& NativeCatalogBrowserModel::scrollPage() const {
+    if (m_scrollPageDirty) {
+        if (!m_snapshot) {
+            m_scrollPage = repository::TattooPage{};
+        } else {
+            auto scrollFilter = m_filter;
+            scrollFilter.pageIndex = 0;
+            scrollFilter.pageSize = std::numeric_limits<std::size_t>::max();
+            m_scrollPage = m_snapshot->repository.query(scrollFilter);
+        }
+        m_scrollPageDirty = false;
+    }
     return m_scrollPage;
 }
 
@@ -279,13 +292,13 @@ repository::TattooCatalogSnapshot NativeCatalogBrowserModel::snapshot() const no
 std::vector<std::string> NativeCatalogBrowserModel::diskCacheBuildPaths() {
     refresh();
     if (!m_snapshot) return {};
-    repository::TattooFilter filter;
-    filter.pageSize = std::numeric_limits<std::size_t>::max();
-    const auto page = m_snapshot->repository.query(filter);
+    const auto& repo = m_snapshot->repository;
+    const std::size_t count = repo.size();
     std::vector<std::string> paths;
-    paths.reserve(page.entries.size());
-    for (const auto& entry : page.entries)
-        paths.push_back(entry.texturePath);
+    paths.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        paths.push_back(repo.definitionAt(i).texturePath);
+    }
     return paths;
 }
 
@@ -318,11 +331,49 @@ bool NativeCatalogBrowserModel::glossOnly() const noexcept {
     return m_filter.glossOnly;
 }
 
-bool NativeCatalogBrowserModel::isFavorite(const repository::TattooDefinition& tattoo) const {
-    const auto identity = repository::favoriteIdentity(tattoo);
-    return std::ranges::any_of(m_favoriteIdentities, [&identity](const auto& favorite) {
-        return favorite == identity;
-    });
+bool NativeCatalogBrowserModel::isFavorite(
+    const repository::TattooDefinition& tattoo) const noexcept {
+    if (m_favoriteHashBuckets.empty()) {
+        return false;
+    }
+    const std::size_t mask = m_favoriteHashBuckets.size() - 1;
+    std::size_t slot = hashFavoriteIdentityParts(
+        tattoo.domain, tattoo.sourceId, tattoo.section, tattoo.name) & mask;
+    while (true) {
+        const std::uint32_t idx = m_favoriteHashBuckets[slot];
+        if (idx == kEmptyFavoriteSlot) {
+            return false;
+        }
+        const auto& fav = m_favoriteIdentities[idx];
+        if (fav.name == tattoo.name && fav.section == tattoo.section &&
+            fav.sourceId == tattoo.sourceId && fav.domain == tattoo.domain) {
+            return true;
+        }
+        slot = (slot + 1) & mask;
+    }
+}
+
+void NativeCatalogBrowserModel::rebuildFavoriteIndex() {
+    if (m_favoriteIdentities.empty()) {
+        m_favoriteHashBuckets.clear();
+        return;
+    }
+    const std::size_t cap = std::bit_ceil(std::max<std::size_t>(m_favoriteIdentities.size() * 2, 8));
+    const std::size_t mask = cap - 1;
+    m_favoriteHashBuckets.assign(cap, kEmptyFavoriteSlot);
+    for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(m_favoriteIdentities.size()); ++i) {
+        const auto& fav = m_favoriteIdentities[i];
+        std::size_t slot = hashFavoriteIdentityParts(
+            fav.domain, fav.sourceId, fav.section, fav.name) & mask;
+        while (m_favoriteHashBuckets[slot] != kEmptyFavoriteSlot) {
+            const auto& existing = m_favoriteIdentities[m_favoriteHashBuckets[slot]];
+            if (existing == fav) {
+                break;
+            }
+            slot = (slot + 1) & mask;
+        }
+        m_favoriteHashBuckets[slot] = i;
+    }
 }
 
 void NativeCatalogBrowserModel::resetFilter() {
@@ -353,6 +404,9 @@ void NativeCatalogBrowserModel::reconcileContextualFilters() {
         m_filter.section.clear();
         return;
     }
+    if (m_filter.domain.empty() && m_filter.sourceId.empty() && m_filter.section.empty()) {
+        return;
+    }
 
     const auto& facets = contextualFacets();
     if (!m_filter.domain.empty() &&
@@ -360,19 +414,23 @@ void NativeCatalogBrowserModel::reconcileContextualFilters() {
             [](const std::string& domain) -> std::string_view { return domain; })) {
         m_filter.domain.clear();
         m_contextualFacetsDirty = true;
-        (void)contextualFacets();
+        if (!m_filter.sourceId.empty() || !m_filter.section.empty()) {
+            (void)contextualFacets();
+        }
     }
     if (!m_filter.sourceId.empty() &&
-        !containsFolded(facets.sources, m_filter.sourceId,
+        !containsFolded(contextualFacets().sources, m_filter.sourceId,
             [](const repository::TattooSourceOption& source) -> std::string_view {
                 return source.sourceId;
             })) {
         m_filter.sourceId.clear();
         m_contextualFacetsDirty = true;
-        (void)contextualFacets();
+        if (!m_filter.section.empty()) {
+            (void)contextualFacets();
+        }
     }
     if (!m_filter.section.empty() &&
-        !containsFolded(facets.sections, m_filter.section,
+        !containsFolded(contextualFacets().sections, m_filter.section,
             [](const std::string& section) -> std::string_view { return section; })) {
         m_filter.section.clear();
     }
@@ -383,31 +441,47 @@ void NativeCatalogBrowserModel::query() {
     if (!m_snapshot) {
         m_page = repository::TattooPage{.pageSize = kPageSize};
         m_scrollPage = repository::TattooPage{};
+        m_scrollPageDirty = false;
         return;
     }
 
-    auto scrollFilter = m_filter;
-    scrollFilter.pageIndex = 0;
-    scrollFilter.pageSize = std::numeric_limits<std::size_t>::max();
-    m_scrollPage = m_snapshot->repository.query(scrollFilter);
-    updatePage();
+    // Fetch only the 6-entry paged view eagerly; materialize the full scrollPage lazily on demand.
+    m_scrollPageDirty = true;
+    m_filter.pageSize = kPageSize;
+    m_page = m_snapshot->repository.query(m_filter);
+    m_filter.pageIndex = m_page.pageIndex;
+    m_filter.pageSize = kPageSize;
 }
 
 void NativeCatalogBrowserModel::updatePage() {
-    const auto matched = m_scrollPage.matchedEntries;
-    const auto count = matched / kPageSize + (matched % kPageSize != 0 ? 1 : 0);
-    const auto index = count == 0 ? 0 : std::min(m_filter.pageIndex, count - 1);
-    const auto begin = index * kPageSize;
-    const auto end = begin + std::min(kPageSize, matched - begin);
-    m_page = repository::TattooPage{
-        .entries = {m_scrollPage.entries.begin() + begin, m_scrollPage.entries.begin() + end},
-        .totalEntries = m_scrollPage.totalEntries,
-        .matchedEntries = matched,
-        .pageIndex = index,
-        .pageSize = kPageSize,
-        .pageCount = count,
-    };
-    m_filter.pageIndex = index;
+    if (!m_snapshot) {
+        m_page = repository::TattooPage{.pageSize = kPageSize};
+        m_filter.pageIndex = 0;
+        m_filter.pageSize = kPageSize;
+        return;
+    }
+    if (!m_scrollPageDirty) {
+        const auto matched = m_scrollPage.matchedEntries;
+        const auto count = matched / kPageSize + (matched % kPageSize != 0 ? 1 : 0);
+        const auto index = count == 0 ? 0 : std::min(m_filter.pageIndex, count - 1);
+        const auto begin = index * kPageSize;
+        const auto end = begin + std::min(kPageSize, matched - begin);
+        m_page = repository::TattooPage{
+            .entries = {m_scrollPage.entries.begin() + begin, m_scrollPage.entries.begin() + end},
+            .totalEntries = m_scrollPage.totalEntries,
+            .matchedEntries = matched,
+            .pageIndex = index,
+            .pageSize = kPageSize,
+            .pageCount = count,
+        };
+        m_filter.pageIndex = index;
+        m_filter.pageSize = kPageSize;
+        return;
+    }
+
+    m_filter.pageSize = kPageSize;
+    m_page = m_snapshot->repository.query(m_filter);
+    m_filter.pageIndex = m_page.pageIndex;
     m_filter.pageSize = kPageSize;
 }
 

@@ -594,6 +594,73 @@ void queriesLargeLibraryWithoutExternalDependencies() {
         "expected bounded page from large library");
 }
 
+void copyingRepositoryPreservesAllIndexedLookups() {
+    auto first = definition("a.json", "Pack A", "Marks", "Alpha", "pack/a.dds", "Body", 0);
+    first.glowTexture = "pack/a_g.dds";
+    auto second = definition("b.json", "Pack B", "Runes", "Beta", "pack/b.dds", "Face", 1);
+    second.bump = "pack/b_n.dds";
+
+    std::optional<TattooRepository> copy;
+    {
+        TattooRepository original({first, second});
+        copy.emplace(original);
+    }
+
+    expect(copy->size() == 2, "expected copied repository size preserved");
+    expect(copy->definitionAt(0).name == "Alpha" && copy->definitionAt(1).name == "Beta",
+        "expected direct zero-copy definition access on copy");
+    expect(copy->findUniqueAppliedDefinition("default", "marks", "alpha", "body", "PACK/A.DDS").has_value(),
+        "expected unique applied lookup intact after copy");
+    expect(copy->materialTextureOptions("default", "Runes", "Beta", "Face").has_value(),
+        "expected material options lookup intact after copy");
+    expect(copy->contextualFacets(TattooFilter{.area = "face"}).sections == std::vector<std::string>{"Runes"},
+        "expected contextual facets intact after copy");
+}
+
+void contextualFacetsPreserveMixedCasingMinimumDisplay() {
+    auto upper = definition("a.json", "Pack A", "MARKS", "Upper", "a.dds", "BODY", 0);
+    upper.glow = 0x112233;
+    auto lower = definition("b.json", "Pack B", "marks", "Lower", "b.dds", "body", 1);
+    lower.bump = "b_n.dds";
+    TattooRepository repository({upper, lower});
+
+    expect(repository.facets().areas == std::vector<std::string>{"BODY"},
+        "expected global facet to pick lexicographically smallest casing");
+    const auto bumpOnlyFacets = repository.contextualFacets(TattooFilter{.bumpOnly = true});
+    expect(bumpOnlyFacets.areas == std::vector<std::string>{"body"} &&
+            bumpOnlyFacets.sections == std::vector<std::string>{"marks"},
+        "expected filtered contextual facet to emit active subset casing");
+}
+
+void combinedRecentAppliedAndFavoriteFiltersPreserveOrderAndIntersection() {
+    auto a = definition("a.json", "Pack", "Marks", "Alpha", "a.dds", "Body", 0);
+    auto b = definition("b.json", "Pack", "Marks", "Beta", "b.dds", "Body", 1);
+    auto c = definition("c.json", "Pack", "Marks", "Gamma", "c.dds", "Body", 2);
+    TattooRepository repository({a, b, c});
+
+    TattooFilter filter;
+    filter.appliedIdentities = std::vector<TattooIdentity>{
+        {.section = "Marks", .name = "Alpha"},
+        {.section = "Marks", .name = "Gamma"},
+    };
+    filter.favoriteIdentities = std::vector<stui::repository::FavoriteIdentity>{
+        stui::repository::favoriteIdentity(a),
+        stui::repository::favoriteIdentity(b),
+        stui::repository::favoriteIdentity(c),
+    };
+    filter.recentIdentities = std::vector<RecentTattooIdentity>{
+        stui::repository::recentTattooIdentity(c, stui::core::TattooArea::body),
+        stui::repository::recentTattooIdentity(b, stui::core::TattooArea::body),
+        stui::repository::recentTattooIdentity(a, stui::core::TattooArea::body),
+        stui::repository::recentTattooIdentity(c, stui::core::TattooArea::body),
+    };
+
+    const auto page = repository.query(filter);
+    expect(page.matchedEntries == 2 && page.entries.size() == 2 &&
+            page.entries[0].name == "Gamma" && page.entries[1].name == "Alpha",
+        "expected intersection of applied+favorite+recent preserving newest-first order without duplicates");
+}
+
 template <class Test>
 int run(std::string_view name, Test&& test) {
     try {
@@ -660,5 +727,14 @@ int main() {
     failures += run(
         "queries large library without external dependencies",
         queriesLargeLibraryWithoutExternalDependencies);
+    failures += run(
+        "copying repository preserves all indexed lookups",
+        copyingRepositoryPreservesAllIndexedLookups);
+    failures += run(
+        "contextual facets preserve mixed casing minimum display",
+        contextualFacetsPreserveMixedCasingMinimumDisplay);
+    failures += run(
+        "combined recent, applied, and favorite filters preserve order and intersection",
+        combinedRecentAppliedAndFavoriteFiltersPreserveOrderAndIntersection);
     return failures == 0 ? 0 : 1;
 }

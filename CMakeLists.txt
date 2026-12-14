@@ -151,6 +151,7 @@ set(headers
     src/runtime/TattooLoadoutOrchestration.h
     src/runtime/UpdateTattooAppearanceOrchestration.h
     src/runtime/SlaveTatsRuntime.h
+    src/repository/AsciiFold.h
     src/repository/TattooCatalogLoader.h
     src/repository/TattooCatalogStore.h
     src/repository/TattooAssetAuditor.h
@@ -808,4 +809,26 @@ if(BUILD_TESTING)
     target_include_directories(D3D11TextureManagerTests PRIVATE src)
     target_link_libraries(D3D11TextureManagerTests PRIVATE Microsoft::DirectXTex d3d11)
     add_test(NAME D3D11TextureManagerTests COMMAND D3D11TextureManagerTests)
+
+    add_executable(PerformanceBenchmarks
+        tests/benchmarks/PerformanceBenchmarks.cpp
+        src/core/TattooLoadoutPlanner.cpp
+        src/native/NativeCatalogBrowserModel.cpp
+        src/native/NativeThumbnailController.cpp
+        src/reactive/ReactiveSlotStore.cpp
+        src/reactive/ReactiveTattooEvaluator.cpp
+        src/repository/TattooAssetAuditor.cpp
+        src/repository/TattooRepository.cpp
+        src/repository/TattooSourceParser.cpp
+        src/runtime/FavoriteStore.cpp
+        src/runtime/PluginConfigFile.cpp
+        src/runtime/RecentTattooStore.cpp
+        src/textures/TextureResolver.cpp
+        src/textures/ThumbnailDiskCache.cpp
+    )
+    target_include_directories(PerformanceBenchmarks PRIVATE src)
+    target_link_libraries(PerformanceBenchmarks PRIVATE nlohmann_json::nlohmann_json SlaveTatsUILocalization)
+    if(MSVC)
+        target_compile_options(PerformanceBenchmarks PRIVATE /utf-8)
+    endif()
 endif()

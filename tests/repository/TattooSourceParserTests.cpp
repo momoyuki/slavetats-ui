@@ -265,6 +265,24 @@ void overflowingMaterialFloatDoesNotDiscardValidSibling() {
     malformedAdvancedMaterialFieldDoesNotDiscardValidSibling("\"emissiveMult\":1e100");
 }
 
+void hugeUnsignedGlowOverflowIsRejected() {
+    malformedAdvancedMaterialFieldDoesNotDiscardValidSibling("\"glow\":18446744073709551615");
+}
+
+void unknownNestedObjectAndArrayFieldsAreSkippedCleanly() {
+    TemporaryJsonFile file(R"([
+        {"name":"One","section":"Marks","texture":"Pack\\one.dds","area":"Body","extraObj":{"nested":[1,{"deep":true},null]},"extraArr":[{"x":1},[2,3]]},
+        {"name":"Two","section":"Marks","texture":"Pack\\two.dds","area":"Face"}
+    ])");
+
+    const auto report = parseTattooSource(file.source());
+
+    expect(report.issues.empty() && report.definitions.size() == 2,
+        "expected unknown nested fields to be skipped cleanly");
+    expect(report.definitions[0].name == "One" && report.definitions[1].name == "Two",
+        "expected both definitions parsed intact");
+}
+
 void missingSourceProducesSourceIssue() {
     TattooSourceFile source{
         .sourceId = "textures/actors/character/slavetats/missing.json",
@@ -324,6 +342,8 @@ int main() {
     failures += run("invalid glossiness does not discard valid sibling", invalidGlossinessDoesNotDiscardValidSibling);
     failures += run("invalid specular strength does not discard valid sibling", invalidSpecularStrengthDoesNotDiscardValidSibling);
     failures += run("overflowing material float does not discard valid sibling", overflowingMaterialFloatDoesNotDiscardValidSibling);
+    failures += run("huge unsigned glow overflow is rejected", hugeUnsignedGlowOverflowIsRejected);
+    failures += run("unknown nested object and array fields are skipped cleanly", unknownNestedObjectAndArrayFieldsAreSkippedCleanly);
     failures += run("missing source produces source issue", missingSourceProducesSourceIssue);
     failures += run("non-object entry does not discard valid sibling", nonObjectEntryDoesNotDiscardValidSibling);
     return failures == 0 ? 0 : 1;

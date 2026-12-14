@@ -21,8 +21,22 @@ int main(int argc, char** argv) {
                "Suffix\\s\tFin\\s\n"
                "Bad {}\t不正 {\nPositional {}\t不正 {0}\n"
                "BadRowWithoutTab\n";
+        std::ofstream(dir / "bom.tsv", std::ios::binary)
+            << "\xEF\xBB\xBF# language-name: BOM Test\r\nSave\tGuardar\r\n";
         expect(!catalog.load(dir), "partial/missing dictionaries reported");
+        expect(catalog.contains("bom") && std::string(catalog.text("bom", "Save")) == "Guardar",
+            "UTF-8 BOM and CRLF TSV must load cleanly");
         expect(catalog.contains("fr"), "new locale discovered without code changes");
+        // Exercise global catalog() + selectLanguage() + lock-free tr()/widgetLabel() coherence.
+        (void)stui::localization::catalog().load(dir);
+        selectLanguage("fr");
+        expect(activeLanguage() == "fr", "expected active language updated");
+        expect(std::string(tr("Save")) == "Enregistrer", "lock-free tr() must use selected dictionary");
+        expect(widgetLabel("Save##one") == "Enregistrer###Save##one",
+            "lock-free widgetLabel() must format translated label and original ID");
+        selectLanguage("en");
+        expect(std::string(tr("Save")) == "Save", "switching back to English must return source");
+        expect(std::string(tr(nullptr)).empty(), "null source in tr() must return empty string");
         expect(std::string(catalog.text("fr", "Save")) == "Enregistrer", "external French translation loaded");
         expect(catalog.widget("fr", "Save##one") == "Enregistrer###Save##one", "external locale keeps widget ID");
         expect(catalog.languages().front().code == "en", "English recovery option remains first");

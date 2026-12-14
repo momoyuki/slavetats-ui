@@ -199,6 +199,22 @@ void handlesMissingLooseRootAndCancellation() {
     expect(reportCancelled.cancelled, "pre-cancelled audit should abort immediately");
 }
 
+void handlesDuplicateMissingReferencesAndEmptyRequiredPath() {
+    TempDir dir;
+    auto e1 = makeEntry("p.json", "First", "Pack/shared_missing.dds", 0);
+    auto e2 = makeEntry("p.json", "Second", "PACK\\SHARED_MISSING.DDS", 1);
+    auto e3 = makeEntry("p.json", "Empty", "", 2);
+    const auto snapshot = std::make_shared<const TattooCatalog>(TattooCatalog{
+        .repository = TattooRepository({e1, e2, e3}),
+        .sourceCount = 1,
+    });
+    const auto report = stui::repository::auditTattooAssets(snapshot, dir.path());
+    expect(report.missingTextures.size() == 2 && report.missingUniqueCount == 1,
+        "duplicate case-variant missing refs should report 2 findings and 1 unique missing");
+    expect(report.invalidPaths.size() == 1 && report.invalidPaths.front().tattooName == "Empty",
+        "empty required texture path should report invalid finding");
+}
+
 template <class Fn>
 void run(std::string_view name, Fn&& fn) {
     try {
@@ -217,5 +233,7 @@ int main() {
         verifiesLooseBsaSharedMissingInvalidOrphanAndHints);
     run("healthy pack reports zero problems", healthyPackReportsZeroProblems);
     run("handles missing loose root and cancellation", handlesMissingLooseRootAndCancellation);
+    run("handles duplicate missing references and empty required path",
+        handlesDuplicateMissingReferencesAndEmptyRequiredPath);
     return 0;
 }

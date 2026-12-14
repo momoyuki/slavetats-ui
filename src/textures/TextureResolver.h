@@ -67,7 +67,14 @@ public:
         const TextureArchiveReader& archiveReader) const;
 
 private:
+    [[nodiscard]] TextureResolveResult resolveLooseNormalized(std::string normalized) const;
+
     std::filesystem::path m_looseRoot;
+    std::filesystem::path m_textureRoot;
+    std::wstring m_looseRootPrefix;
+    std::wstring m_canonicalLooseRoot;
+    std::wstring m_textureRootPrefix;
+    std::wstring m_canonicalTextureRoot;
 };
 
 }  // namespace stui::textures

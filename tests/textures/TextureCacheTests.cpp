@@ -192,6 +192,42 @@ void tracksStatsAcrossHitsMissesEvictionsExpiryAndClear() {
     expect(s.clears == 1, "expected one clear");
 }
 
+void handlesReentrantInsertWithoutByteLeakOrCrash() {
+    stui::textures::TextureCache<int> cache(
+        2,
+        stui::textures::TextureCacheDuration::max(),
+        10,
+        [](const int& value) { return static_cast<std::size_t>(value); });
+
+    const auto result = cache.getOrLoad("dup.dds", [&]() {
+        // Simulate re-entrant insert of the same key while loader is running.
+        cache.getOrLoad("dup.dds", [] { return std::make_shared<int>(3); });
+        return std::make_shared<int>(5);
+    });
+    expect(result && *result == 5, "expected outer loaded resource returned");
+    expect(cache.size() == 1 && cache.bytes() == 5,
+        "re-entrant insert must replace without leaking bytes or duplicating LRU nodes");
+
+    // Trigger eviction to confirm no stale duplicate node causes crash or underflow.
+    cache.getOrLoad("b.dds", [] { return std::make_shared<int>(4); });
+    cache.getOrLoad("c.dds", [] { return std::make_shared<int>(4); });
+    expect(cache.size() == 2 && cache.bytes() == 8,
+        "subsequent evictions after re-entrant insert must keep exact size and bytes");
+}
+
+void prunesExpiredEntriesEvenWithNonMonotonicTimestamps() {
+    using namespace std::chrono_literals;
+    const auto t0 = stui::textures::TextureCacheTimePoint{} + 10min;
+    stui::textures::TextureCache<int> cache(4, 2min);
+    cache.getOrLoad("newer", [] { return std::make_shared<int>(1); }, t0 + 1min);
+    cache.getOrLoad("older", [] { return std::make_shared<int>(2); }, t0);
+
+    cache.pruneExpired(t0 + 2min + 30s);
+    expect(cache.size() == 1 && cache.get("newer", t0 + 2min + 30s) != nullptr &&
+            cache.get("older", t0 + 2min + 30s) == nullptr,
+        "non-monotonic access timestamps must still expire old entries accurately");
+}
+
 }  // namespace
 
 int main() {
@@ -207,5 +243,9 @@ int main() {
         doesNotRetainOversizedEntryAndResetsByteAccounting);
     run("tracks cache stats across hits, misses, evictions, expiry, and clear",
         tracksStatsAcrossHitsMissesEvictionsExpiryAndClear);
+    run("handles re-entrant insert without byte leak or crash",
+        handlesReentrantInsertWithoutByteLeakOrCrash);
+    run("prunes expired entries even with non-monotonic timestamps",
+        prunesExpiredEntriesEvenWithNonMonotonicTimestamps);
     return 0;
 }

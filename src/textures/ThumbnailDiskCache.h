@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -33,12 +34,19 @@ public:
 private:
     [[nodiscard]] std::filesystem::path entryPath(std::string_view texturePath) const;
     [[nodiscard]] std::filesystem::path entryPath(const TextureResource& resource) const;
+    [[nodiscard]] std::filesystem::path entryPathForHash(std::uint64_t hash) const;
     [[nodiscard]] std::optional<std::vector<std::uint8_t>> loadPath(const std::filesystem::path& path) const;
     void storePath(const std::filesystem::path& path, std::span<const std::uint8_t> ddsBytes);
     [[nodiscard]] bool prune(std::uintmax_t maxBytes);
 
     std::filesystem::path m_directory;
+    std::wstring m_directoryPrefix;
     std::filesystem::path m_looseRoot;
+    std::wstring m_looseRootPrefix;
+    std::filesystem::path m_dataRoot;
+    std::wstring m_dataRootPrefix;
+    std::filesystem::path m_texturesRoot;
+    std::wstring m_canonicalTexturesRoot;
     std::uint64_t m_archiveStamp{};
     std::uintmax_t m_maxBytes;
     std::uintmax_t m_estimatedBytes{};

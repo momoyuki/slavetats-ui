@@ -2,8 +2,10 @@
 
 #include "reactive/ReactiveTattooProfile.h"
 
+#include <array>
+#include <atomic>
 #include <cstddef>
-#include <map>
+#include <cstdint>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -17,11 +19,14 @@ namespace stui::reactive {
 class ReactiveSlotStore {
 public:
     static constexpr std::size_t kMaxSerializedBytes = 64 * 1024;
+    static constexpr std::size_t kAreaCount = 4;
+    static constexpr std::size_t kSlotsPerArea = 64;
+    static constexpr std::size_t kTotalSlots = kAreaCount * kSlotsPerArea;
 
     [[nodiscard]] std::optional<ReactiveSlotRule> find(ReactiveSlotKey key) const;
     [[nodiscard]] std::vector<ReactiveSlotRule> enabledRules() const;
-    [[nodiscard]] std::size_t enabledCount() const;
-    [[nodiscard]] std::size_t size() const;
+    [[nodiscard]] std::size_t enabledCount() const noexcept;
+    [[nodiscard]] std::size_t size() const noexcept;
 
     bool upsert(ReactiveSlotRule rule);
     bool remove(ReactiveSlotKey key);
@@ -32,7 +37,10 @@ public:
 
 private:
     mutable std::mutex m_mutex;
-    std::map<ReactiveSlotKey, ReactiveSlotRule> m_rules;
+    std::array<std::optional<ReactiveSlotRule>, kTotalSlots> m_slots;
+    std::array<std::uint64_t, kAreaCount> m_occupiedMask{};
+    std::atomic<std::size_t> m_size{0};
+    std::atomic<std::size_t> m_enabledCount{0};
 };
 
 }  // namespace stui::reactive
