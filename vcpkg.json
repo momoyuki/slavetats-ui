@@ -1,9 +1,5 @@
 {
-    "name": "slavetats-ui",
-    "version": "1.9.0",
-    "dependencies": [
-        "commonlibsse-ng",
-        "nlohmann-json",
-        "directxtex"
-    ]
+  "name": "slavetats-ui",
+  "version": "1.9.1",
+  "dependencies": ["commonlibsse-ng", "nlohmann-json", "directxtex"]
 }
