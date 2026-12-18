@@ -3,17 +3,18 @@
 #include <optional>
 namespace stui::native {
 using CameraVector = std::array<float, 3>;
-enum class BrowserCameraFocus { none, wholeBody, face, body, hands, feet };
+enum class BrowserCameraFocus { none, wholeBody, face, body, hands, feet, chest, belly, hip };
 struct BrowserCameraMotion {
     float orbitX{}, orbitY{}, zoom{}, panX{}, panY{};
     BrowserCameraFocus focus{BrowserCameraFocus::none};
     bool reset{};
     bool initialFrame{};
+    bool flip180{};
     float frameCenterX{0.5F};
     float initialPanX{}, initialPanY{};
     [[nodiscard]] bool empty() const noexcept {
         return orbitX == 0 && orbitY == 0 && zoom == 0 && panX == 0 && panY == 0 &&
-            focus == BrowserCameraFocus::none && !reset;
+            focus == BrowserCameraFocus::none && !reset && !flip180;
     }
 };
 struct BrowserCameraPan {
@@ -52,7 +53,8 @@ private:
     std::array<std::optional<BrowserCameraRelativePose>, 2> m_sides;
 };
 struct BrowserCameraLandmarks {
-    std::optional<CameraVector> boundsCenter, head, torso, leftHand, rightHand, leftFoot, rightFoot;
+    std::optional<CameraVector> boundsCenter, head, torso, leftHand, rightHand, leftFoot, rightFoot,
+        chest, belly, pelvis;
     float boundsRadius{};
 };
 [[nodiscard]] std::optional<CameraVector> resolveBrowserCameraFocus(

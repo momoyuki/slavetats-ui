@@ -81,6 +81,12 @@ int main(int argc, char** argv) {
                 expect(std::string(shipped.text(language, "Hotkey Conflict Detected")) != "Hotkey Conflict Detected", "conflict guard modal title translated");
                 expect(std::string(shipped.text(language, "Pick a Free Key")) != "Pick a Free Key", "pick free key button translated");
                 expect(std::string(shipped.text(language, "Use Anyway")) != "Use Anyway", "use anyway button translated");
+                expect(std::string(shipped.text(language, "Remember last camera view")) != "Remember last camera view", "remember camera view translated");
+                expect(std::string(shipped.text(language, "Integrations Status")) != "Integrations Status", "integrations status translated");
+                expect(std::string(shipped.text(language, "Chest")) != "Chest", "chest camera zone translated");
+                expect(std::string(shipped.text(language, "Belly")) != "Belly", "belly camera zone translated");
+                expect(std::string(shipped.text(language, "Hip")) != "Hip", "hip camera zone translated");
+                expect(std::string(shipped.text(language, "Flip 180")) != "Flip 180", "flip 180 button translated");
             }
         }
         std::filesystem::remove_all(dir);

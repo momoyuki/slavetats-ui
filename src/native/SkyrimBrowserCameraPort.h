@@ -17,6 +17,7 @@ public:
 
     void setSmoothCamInterface(void* interfaceInstance, int version) noexcept;
     void setPreferenceStore(std::shared_ptr<BrowserCameraPreferenceStore> store);
+    void setRememberCameraViewEnabled(bool enabled) noexcept;
     void discard() override;
     void rememberView(std::uint32_t formId, bool menuOnRight) override;
     [[nodiscard]] bool begin(std::uint32_t formId, bool menuOnRight) override;

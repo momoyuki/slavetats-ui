@@ -365,3 +365,19 @@ Menu-only or possible overlap	メニュー内のみ、または競合の可能�
 Used by another mod	他の MOD が使用中
 Vanilla control or conflict detected	バニラ操作または競合を検出
 ... and %zu more	... 他 %zu 件
+Camera	カメラ
+Remember last camera view	前回のカメラ位置を記憶する
+Could not save the camera view memory setting.	カメラ位置記憶設定を保存できませんでした。
+Advanced Initial Framing	詳細: 初期カメラ設定
+Integrations Status	連携ステータス
+SKEE / RaceMenu Override	SKEE / RaceMenu Override
+SmoothCam	SmoothCam
+SLO Aroused NG	SLO Aroused NG
+KeybindInspector	KeybindInspector
+Detected	検出済み
+Not detected	未検出
+All	全身
+Chest	胸
+Belly	腹部
+Hip	腰 / ヒップ
+Flip 180	180度反転

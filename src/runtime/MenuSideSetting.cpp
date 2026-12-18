@@ -20,6 +20,12 @@ bool MenuSideSetting::load() {
     m_initialCameraOffsetRight = 0.0F;
     m_initialCameraPanLeft = {};
     m_initialCameraPanRight = {};
+    m_rememberCameraView = true;
+    if (config->contains("rememberCameraView")) {
+        const auto& rememberValue = config->at("rememberCameraView");
+        if (!rememberValue.is_boolean()) return false;
+        m_rememberCameraView = rememberValue.get<bool>();
+    }
     for (const auto [key, side] : {
              std::pair{"initialCameraOffsetLeft", MenuSide::left},
              std::pair{"initialCameraOffsetRight", MenuSide::right}}) {
@@ -100,6 +106,21 @@ bool MenuSideSetting::setInitialCameraPan(MenuSide side, CameraPanSetting pan) {
     });
     if (!result) return false;
     (side == MenuSide::left ? m_initialCameraPanLeft : m_initialCameraPanRight) = pan;
+    return true;
+}
+
+bool MenuSideSetting::rememberCameraView() const noexcept {
+    return m_rememberCameraView;
+}
+
+bool MenuSideSetting::setRememberCameraView(bool enabled) {
+    if (!m_config) return false;
+    const auto result = m_config->update([enabled](nlohmann::json& config) -> ConfigUpdateResult {
+        config["rememberCameraView"] = enabled;
+        return {};
+    });
+    if (!result) return false;
+    m_rememberCameraView = enabled;
     return true;
 }
 

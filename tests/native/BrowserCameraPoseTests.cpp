@@ -339,6 +339,47 @@ void sessionRecallKeepsSidesSeparateAndClearsOnGameReset() {
         !recall.recall(true, {0, 0, 0}),
         "loading another game must remove both remembered views");
 }
+void detailedZonesAndFlip180RotateAroundFocus() {
+    using namespace stui::native;
+    BrowserCameraLandmarks boneLandmarks;
+    boneLandmarks.head = CameraVector{0, 0, 120};
+    boneLandmarks.chest = CameraVector{0, 0, 95};
+    boneLandmarks.belly = CameraVector{0, 0, 78};
+    boneLandmarks.pelvis = CameraVector{0, 0, 62};
+    expect(resolveBrowserCameraFocus(boneLandmarks, BrowserCameraFocus::chest) ==
+               std::optional<CameraVector>{{0, 0, 95}},
+        "chest focus should use chest bone");
+    expect(resolveBrowserCameraFocus(boneLandmarks, BrowserCameraFocus::belly) ==
+               std::optional<CameraVector>{{0, 0, 78}},
+        "belly focus should use belly bone");
+    expect(resolveBrowserCameraFocus(boneLandmarks, BrowserCameraFocus::hip) ==
+               std::optional<CameraVector>{{0, 0, 62}},
+        "hip focus should use pelvis bone");
+
+    BrowserCameraLandmarks boundsOnly;
+    boundsOnly.boundsCenter = CameraVector{0, 0, 60};
+    boundsOnly.boundsRadius = 50.0F;
+    const auto chestFallback = resolveBrowserCameraFocus(boundsOnly, BrowserCameraFocus::chest);
+    const auto bellyFallback = resolveBrowserCameraFocus(boundsOnly, BrowserCameraFocus::belly);
+    const auto hipFallback = resolveBrowserCameraFocus(boundsOnly, BrowserCameraFocus::hip);
+    expect(chestFallback && bellyFallback && hipFallback &&
+        (*chestFallback)[2] > (*bellyFallback)[2] &&
+        (*bellyFallback)[2] > (*hipFallback)[2],
+        "fallback bounds ordering must preserve chest > belly > hip height");
+
+    BrowserCameraView view{{12.0F, -100.0F, 95.0F}, 0.2F, 0.1F};
+    CameraVector focus{0.0F, 0.0F, 95.0F};
+    const BrowserCameraMotion flip{.flip180 = true};
+    expect(!flip.empty(), "flip180 motion must not be considered empty");
+    applyBrowserCameraMotion(view, focus, flip);
+    expect(near(view.position[0], -12.0F) && near(view.position[1], 100.0F) &&
+        near(view.position[2], 95.0F),
+        "flip180 must mirror horizontal offset around focus while keeping height");
+    expect(near(view.pitch, 0.1F), "flip180 must preserve pitch");
+    expect(near(std::sin(view.yaw), -std::sin(0.2F)) &&
+        near(std::cos(view.yaw), -std::cos(0.2F)),
+        "flip180 must rotate yaw by 180 degrees");
+}
 }
 int main() {
     try {
@@ -359,6 +400,7 @@ int main() {
         fovFramingScalesWithFrustumAndSide();
         sessionRecallFollowsThePlayerWithoutKeepingWorldCoordinates();
         sessionRecallKeepsSidesSeparateAndClearsOnGameReset();
+        detailedZonesAndFlip180RotateAroundFocus();
         std::cout << "PASS native browser camera controls\n";
     } catch (const std::exception& error) {
         std::cerr << "FAIL " << error.what() << '\n';

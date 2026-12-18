@@ -87,6 +87,27 @@ void cameraOffsetsPersistIndependentlyAndRejectInvalidValues() {
     std::filesystem::remove(path, ignored);
 }
 
+void rememberCameraViewDefaultsTrueAndPersistsBoolean() {
+    const auto path = std::filesystem::temp_directory_path() / "SlaveTatsUIRememberViewTests.json";
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+    auto config = std::make_shared<stui::runtime::PluginConfigFile>(path);
+    stui::runtime::MenuSideSetting setting(config);
+    expect(setting.load(), "missing rememberCameraView should load with default");
+    expect(setting.rememberCameraView(), "rememberCameraView should default to true");
+    expect(setting.setRememberCameraView(false), "setting rememberCameraView to false should save");
+    expect(!setting.rememberCameraView(), "rememberCameraView getter should update");
+
+    stui::runtime::MenuSideSetting restored(config);
+    expect(restored.load() && !restored.rememberCameraView(),
+        "saved rememberCameraView=false should restore");
+
+    { std::ofstream output(path); output << R"({"rememberCameraView":"yes"})"; }
+    expect(!restored.load() && restored.rememberCameraView(),
+        "non-boolean rememberCameraView should fail load and fall back to true");
+    std::filesystem::remove(path, ignored);
+}
+
 }  // namespace
 
 int main() {
@@ -94,6 +115,7 @@ int main() {
         menuSideDefaultsAndPersistsWithoutChangingOtherSettings();
         invalidValueKeepsSafeDefault();
         cameraOffsetsPersistIndependentlyAndRejectInvalidValues();
+        rememberCameraViewDefaultsTrueAndPersistsBoolean();
         std::cout << "PASS menu side setting\n";
     } catch (const std::exception& error) {
         std::cerr << "FAIL " << error.what() << '\n';

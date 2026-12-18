@@ -365,3 +365,19 @@ Menu-only or possible overlap	메뉴 전용 또는 충돌 가능성 있음
 Used by another mod	다른 모드에서 사용 중
 Vanilla control or conflict detected	바닐라 조작 또는 충돌 감지됨
 ... and %zu more	... 외 %zu개 더 있음
+Camera	카메라
+Remember last camera view	마지막 카메라 위치 기억
+Could not save the camera view memory setting.	카메라 위치 기억 설정을 저장할 수 없습니다.
+Advanced Initial Framing	고급 초기 구도 설정
+Integrations Status	연동 상태
+SKEE / RaceMenu Override	SKEE / RaceMenu Override
+SmoothCam	SmoothCam
+SLO Aroused NG	SLO Aroused NG
+KeybindInspector	KeybindInspector
+Detected	감지됨
+Not detected	감지되지 않음
+All	전체
+Chest	가슴
+Belly	복부
+Hip	골반 / 엉덩이
+Flip 180	180도 회전

@@ -3863,7 +3863,8 @@ bool OfficialMenuFrameworkAdapter::renderLauncher(
     NativeSlotWorkflowRuntime* slotRuntime,
     NativeAssetAuditRuntime* assetAudit,
     integrations::KeybindConflictBridge* keybindBridge,
-    HotkeyCaptureSession* hotkeyCaptureSession) {
+    HotkeyCaptureSession* hotkeyCaptureSession,
+    const LauncherIntegrationStatus* integrationsStatus) {
     static LauncherHotkeyController hotkeyController;
     if (keybindBridge) {
         keybindBridge->ensureStarted(hotkey.key());
@@ -4098,6 +4099,62 @@ bool OfficialMenuFrameworkAdapter::renderLauncher(
                     ui::TextUnformatted(tr("Could not save the live preview setting."));
                 }
             }
+            ImGuiMCP::Spacing();
+            ui::SeparatorText("Camera");
+            {
+                static bool rememberViewSaveFailed = false;
+                bool rememberView = menuSide.rememberCameraView();
+                if (ui::Checkbox("Remember last camera view", &rememberView)) {
+                    rememberViewSaveFailed = !menuSide.setRememberCameraView(rememberView);
+                }
+                if (rememberViewSaveFailed) {
+                    ui::TextUnformatted(tr("Could not save the camera view memory setting."));
+                }
+            }
+            if (clearSavedCameraViews) {
+                static std::optional<bool> savedCameraViewsCleared;
+                if (ui::Button("Reset saved Player views"))
+                    savedCameraViewsCleared = clearSavedCameraViews();
+                if (savedCameraViewsCleared.has_value()) {
+                    ui::TextUnformatted(tr(*savedCameraViewsCleared
+                        ? "Saved Player views cleared. Initial framing applies next opening."
+                        : "Unable to clear saved Player views."));
+                }
+            }
+            ImGuiMCP::Spacing();
+            if (ui::CollapsingHeader("Advanced Initial Framing")) {
+                static bool cameraOffsetSaveFailed = false;
+                for (const auto side : {runtime::MenuSide::left, runtime::MenuSide::right}) {
+                    float offset = menuSide.initialCameraOffset(side);
+                    const char* label = side == runtime::MenuSide::left
+                        ? "Opening frame X offset (Left)"
+                        : "Opening frame X offset (Right)";
+                    if (ui::SliderFloat(label, &offset, -0.15F, 0.15F, "%.2f")) {
+                        cameraOffsetSaveFailed = !menuSide.setInitialCameraOffset(side, offset);
+                    }
+                }
+                if (cameraOffsetSaveFailed) {
+                    ui::TextUnformatted(tr("Could not save the initial camera position."));
+                }
+                static bool cameraPanSaveFailed = false;
+                for (const auto side : {runtime::MenuSide::left, runtime::MenuSide::right}) {
+                    auto pan = menuSide.initialCameraPan(side);
+                    const char* xLabel = side == runtime::MenuSide::left
+                        ? "Initial Pan X (Left)" : "Initial Pan X (Right)";
+                    const char* yLabel = side == runtime::MenuSide::left
+                        ? "Initial Pan Y (Left)" : "Initial Pan Y (Right)";
+                    bool changed = ui::InputFloat(xLabel, &pan.x, 0.0F, 0.0F, "%.1f");
+                    changed = ui::InputFloat(yLabel, &pan.y, 0.0F, 0.0F, "%.1f") || changed;
+                    if (changed) cameraPanSaveFailed = !menuSide.setInitialCameraPan(side, pan);
+                }
+                if (cameraPanSaveFailed) {
+                    ui::TextUnformatted(tr("Could not save the initial camera Pan."));
+                }
+            }
+            ImGuiMCP::EndTabItem();
+        }
+
+        if (ui::BeginTabItem("Thumbnails & Cache")) {
             if (tattoosPerRow) {
                 static bool tattoosPerRowSaveFailed = false;
                 int count = static_cast<int>(tattoosPerRow->count());
@@ -4143,48 +4200,6 @@ bool OfficialMenuFrameworkAdapter::renderLauncher(
                 }
             }
             ImGuiMCP::Spacing();
-            ui::SeparatorText("Initial Camera Framing");
-            static bool cameraOffsetSaveFailed = false;
-            for (const auto side : {runtime::MenuSide::left, runtime::MenuSide::right}) {
-                float offset = menuSide.initialCameraOffset(side);
-                const char* label = side == runtime::MenuSide::left
-                    ? "Opening frame X offset (Left)"
-                    : "Opening frame X offset (Right)";
-                if (ui::SliderFloat(label, &offset, -0.15F, 0.15F, "%.2f")) {
-                    cameraOffsetSaveFailed = !menuSide.setInitialCameraOffset(side, offset);
-                }
-            }
-            if (cameraOffsetSaveFailed) {
-                ui::TextUnformatted(tr("Could not save the initial camera position."));
-            }
-            static bool cameraPanSaveFailed = false;
-            for (const auto side : {runtime::MenuSide::left, runtime::MenuSide::right}) {
-                auto pan = menuSide.initialCameraPan(side);
-                const char* xLabel = side == runtime::MenuSide::left
-                    ? "Initial Pan X (Left)" : "Initial Pan X (Right)";
-                const char* yLabel = side == runtime::MenuSide::left
-                    ? "Initial Pan Y (Left)" : "Initial Pan Y (Right)";
-                bool changed = ui::InputFloat(xLabel, &pan.x, 0.0F, 0.0F, "%.1f");
-                changed = ui::InputFloat(yLabel, &pan.y, 0.0F, 0.0F, "%.1f") || changed;
-                if (changed) cameraPanSaveFailed = !menuSide.setInitialCameraPan(side, pan);
-            }
-            if (cameraPanSaveFailed) {
-                ui::TextUnformatted(tr("Could not save the initial camera Pan."));
-            }
-            if (clearSavedCameraViews) {
-                static std::optional<bool> savedCameraViewsCleared;
-                if (ui::Button("Reset saved Player views"))
-                    savedCameraViewsCleared = clearSavedCameraViews();
-                if (savedCameraViewsCleared.has_value()) {
-                    ui::TextUnformatted(tr(*savedCameraViewsCleared
-                        ? "Saved Player views cleared. Initial framing applies next opening."
-                        : "Unable to clear saved Player views."));
-                }
-            }
-            ImGuiMCP::EndTabItem();
-        }
-
-        if (ui::BeginTabItem("Thumbnails & Cache")) {
             ui::TextWrapped(
                 "Thumbnail size follows the game resolution and tattoos per row. Choose Automatic, or pick a size from 64 to 512 in 64-pixel steps. Disk cache limit is automatic up to 1024 MiB, or set manually up to 4096 MiB. Use Build Thumbnail Cache to rebuild; Cancel stops an in-progress build so you can change size; Clear Thumbnail Cache resets files.");
             ImGuiMCP::Spacing();
@@ -4343,18 +4358,38 @@ bool OfficialMenuFrameworkAdapter::renderLauncher(
         }
 
         if (ui::BeginTabItem("Tools & Status")) {
-            if (keybindBridge) {
-                ui::SeparatorText("Keybind Scanner");
-                const auto backendLine = std::format("{}", tr(hotkeyBanner.backendKey.c_str()));
-                ui::TextUnformatted(backendLine.c_str());
-                const auto bindingsLine = translatedFormat(
-                    "Scanned bindings: {}", conflictSnapshot.totalBindings);
-                ui::TextUnformatted(bindingsLine.c_str());
-                ImGuiMCP::BeginDisabled(!hotkeyBanner.canRescan);
-                if (ui::Button("Rescan")) {
-                    keybindBridge->requestRescanAsync(hotkey.key());
-                }
-                ImGuiMCP::EndDisabled();
+            if (integrationsStatus) {
+                ui::SeparatorText("Integrations Status");
+                const auto renderIntegrationRow =
+                    [](const char* labelKey, bool active, const char* activeKey, const char* inactiveKey) {
+                        ui::Text("%s:", tr(labelKey));
+                        ImGuiMCP::SameLine();
+                        if (active) {
+                            ImGuiMCP::TextColored({0.42F, 0.90F, 0.52F, 1.0F}, "%s", tr(activeKey));
+                        } else {
+                            ImGuiMCP::TextDisabled("%s", tr(inactiveKey));
+                        }
+                    };
+                renderIntegrationRow(
+                    "SKEE / RaceMenu Override",
+                    integrationsStatus->skeeOverrideReady,
+                    "Detected",
+                    "Not detected");
+                renderIntegrationRow(
+                    "SmoothCam",
+                    integrationsStatus->smoothCamReady,
+                    "Detected",
+                    "Not detected");
+                renderIntegrationRow(
+                    "SLO Aroused NG",
+                    integrationsStatus->sloArousedReady,
+                    "Detected",
+                    "Not detected");
+                renderIntegrationRow(
+                    "KeybindInspector",
+                    integrationsStatus->keybindInspectorLinked,
+                    "Tier 2: KeybindInspector Live",
+                    "Tier 1: Embedded Passive");
                 ImGuiMCP::Spacing();
             }
 
@@ -4700,19 +4735,49 @@ void OfficialMenuFrameworkAdapter::renderFoundation(
                     ImGuiMCP::ImGuiWindowFlags_NoSavedSettings;
                 if (ui::Begin("##SlaveTatsCameraTools", nullptr, flags)) {
                     ImGuiMCP::SetWindowFontScale(0.7F);
-                    static int focusIndex = 0;
-                    const char* names[]{tr("Whole body"), tr("Face"), tr("Body"), tr("Hands"), tr("Feet")};
-                    ImGuiMCP::SetNextItemWidth(120.0F);
-                    const bool changed = ui::Combo("##CameraFocus", &focusIndex, names, 5);
-                    ImGuiMCP::SameLine();
-                    const bool center = ui::Button("Center");
-                    ImGuiMCP::SameLine();
+                    static BrowserCameraFocus activeFocus = BrowserCameraFocus::wholeBody;
+                    struct FocusZoneOption {
+                        const char* label;
+                        BrowserCameraFocus zone;
+                    };
+                    constexpr std::array<FocusZoneOption, 7> kFocusZones{{
+                        {"All", BrowserCameraFocus::wholeBody},
+                        {"Face", BrowserCameraFocus::face},
+                        {"Chest", BrowserCameraFocus::chest},
+                        {"Belly", BrowserCameraFocus::belly},
+                        {"Hip", BrowserCameraFocus::hip},
+                        {"Hands", BrowserCameraFocus::hands},
+                        {"Feet", BrowserCameraFocus::feet},
+                    }};
+                    for (std::size_t i = 0; i < kFocusZones.size(); ++i) {
+                        if (i > 0) ImGuiMCP::SameLine(0.0F, 4.0F);
+                        const auto& option = kFocusZones[i];
+                        const bool selected = activeFocus == option.zone;
+                        if (selected) {
+                            ImGuiMCP::PushStyleColor(
+                                ImGuiMCP::ImGuiCol_Button, {0.20F, 0.48F, 0.85F, 1.0F});
+                            ImGuiMCP::PushStyleColor(
+                                ImGuiMCP::ImGuiCol_ButtonHovered, {0.26F, 0.56F, 0.94F, 1.0F});
+                        }
+                        if (ui::Button(option.label)) {
+                            activeFocus = option.zone;
+                            input = {.focus = option.zone, .frameCenterX = input.frameCenterX};
+                        }
+                        if (selected) {
+                            ImGuiMCP::PopStyleColor(2);
+                        }
+                    }
+                    if (ui::Button("Flip 180")) {
+                        input = {.flip180 = true, .frameCenterX = input.frameCenterX};
+                    }
+                    ImGuiMCP::SameLine(0.0F, 4.0F);
+                    if (ui::Button("Center")) {
+                        input = {.focus = activeFocus, .frameCenterX = input.frameCenterX};
+                    }
+                    ImGuiMCP::SameLine(0.0F, 4.0F);
                     if (ui::Button("Reset View")) {
                         input = {.reset = true, .frameCenterX = input.frameCenterX};
-                        focusIndex = 0;
-                    } else if (changed || center) {
-                        input = {.focus = static_cast<BrowserCameraFocus>(focusIndex + 1),
-                            .frameCenterX = input.frameCenterX};
+                        activeFocus = BrowserCameraFocus::wholeBody;
                     }
                     if (panSettings && currentPan) {
                         static bool panSaveFailed = false;

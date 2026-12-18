@@ -41,6 +41,13 @@ class KeybindConflictBridge;
 namespace stui::native {
 class HotkeyCaptureSession;
 
+struct LauncherIntegrationStatus {
+    bool skeeOverrideReady{false};
+    bool smoothCamReady{false};
+    bool sloArousedReady{false};
+    bool keybindInspectorLinked{false};
+};
+
 [[nodiscard]] std::string fitCatalogCardName(
     std::string_view name, float width,
     const std::function<float(std::string_view)>& measure);
@@ -673,7 +680,8 @@ public:
         NativeSlotWorkflowRuntime* slotRuntime = nullptr,
         NativeAssetAuditRuntime* assetAudit = nullptr,
         integrations::KeybindConflictBridge* keybindBridge = nullptr,
-        HotkeyCaptureSession* hotkeyCaptureSession = nullptr);
+        HotkeyCaptureSession* hotkeyCaptureSession = nullptr,
+        const LauncherIntegrationStatus* integrationsStatus = nullptr);
     static void renderFoundation(
         NativeSlotWorkflowModel& workflow,
         NativeSlotWorkflowRuntime& slotRuntime,

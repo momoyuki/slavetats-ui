@@ -506,6 +506,11 @@ HotkeyConflictSnapshot KeybindConflictBridge::executeScan(
         next.currentHotkeyEvaluation =
             currentHotkey ? evaluateKeyFromTier2(api, *currentHotkey) : KeyEvaluation{};
         next.keyboardMap = buildTier2KeyboardMap(api, deps_.selfModName);
+        std::size_t tier2Bindings = 0;
+        for (const auto& cell : next.keyboardMap) {
+            tier2Bindings += cell.bindings.size();
+        }
+        next.totalBindings = tier2Bindings;
 
         std::array<std::uint32_t, 32> freeCodes{};
         const std::uint32_t freeCount = api->getFreeKeys(
@@ -608,11 +613,39 @@ HotkeyConflictSnapshot KeybindConflictBridge::executeScan(
         snapshot_ = next;
         return snapshot_;
     } catch (const std::exception& ex) {
-        std::scoped_lock lock(mutex_);
-        snapshot_.backend = ScannerBackendMode::Tier1Embedded;
-        snapshot_.scanState = ScanLifecycleState::Failed;
-        snapshot_.lastError = ex.what();
-        return snapshot_;
+        HotkeyConflictSnapshot failed;
+        std::string errorMessage = ex.what();
+        {
+            std::scoped_lock lock(mutex_);
+            snapshot_.backend = ScannerBackendMode::Tier1Embedded;
+            snapshot_.scanState = ScanLifecycleState::Failed;
+            snapshot_.lastError = errorMessage;
+            failed = snapshot_;
+        }
+        if (deps_.onScanError) {
+            try {
+                deps_.onScanError(errorMessage);
+            } catch (...) {
+            }
+        }
+        return failed;
+    } catch (...) {
+        HotkeyConflictSnapshot failed;
+        constexpr std::string_view kUnknownError = "Unknown error during keybind scan.";
+        {
+            std::scoped_lock lock(mutex_);
+            snapshot_.backend = ScannerBackendMode::Tier1Embedded;
+            snapshot_.scanState = ScanLifecycleState::Failed;
+            snapshot_.lastError = std::string(kUnknownError);
+            failed = snapshot_;
+        }
+        if (deps_.onScanError) {
+            try {
+                deps_.onScanError(kUnknownError);
+            } catch (...) {
+            }
+        }
+        return failed;
     }
 }
 
