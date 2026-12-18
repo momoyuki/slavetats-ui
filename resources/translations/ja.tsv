@@ -320,3 +320,48 @@ Presets	プリセット
 Reactive	リアクティブ
 Reactive (On)	リアクティブ (有効)
 Arousal / hour	興奮度 / 時間
+General & Hotkey	一般とホットキー
+Display & Camera	表示とカメラ
+Thumbnails & Cache	サムネイルとキャッシュ
+Tools & Status	ツールと状態
+Current Hotkey: {}	現在のホットキー: {}
+Press any key... (Esc: Cancel, Del: Clear)	キーを押してください... (Esc: キャンセル, Del: 解除)
+Bind Key	キーを割り当てる
+Browse Free Keys...	空きキー一覧...
+Overlap: {}	重複: {}
+Scanned bindings: {}	スキャン済みバインド: {}
+Rescan	再スキャン
+Initial Camera Framing	初期カメラ構図
+Keybind Scanner	キーバインドスキャナー
+Tattoo Pack Verification	タトゥーパック検証
+Select Hotkey	ホットキーを選択
+Highlight Free Only	空きキーのみ強調表示
+Free	空き
+Caution	注意
+Mod Used	MOD使用中
+Vanilla / Conflict	バニラ / 競合
+Current	現在
+Recommended free keys:	おすすめの空きキー:
+Hotkey Conflict Detected	ホットキーの競合を検出
+Selected key: {}	選択中のキー: {}
+Warning: This key is a reserved Skyrim or system control key.	警告: このキーは Skyrim またはシステムで予約された制御キーです。
+This key already overlaps one or more detected bindings:	このキーは検出されたバインドと重複しています:
+Pick a Free Key	空きキーを選ぶ
+Use Anyway	そのまま使う
+Tier 2: KeybindInspector Live	Tier 2: KeybindInspector ライブ連携
+Tier 1: Embedded Passive	Tier 1: 内蔵パッシブスキャン
+Scanner initializing	スキャナーを初期化中
+Scanning installed mod keybinds...	導入済み MOD のキーバインドをスキャン中...
+Keybind scan failed.	キーバインドのスキャンに失敗しました。
+No hotkey assigned. Use Bind Key or Browse Free Keys.	ホットキー未設定。「キーを割り当てる」または「空きキー一覧...」で設定してください。
+Critical conflict detected	重大な競合を検出しました
+Hotkey overlaps another binding	ホットキーが他のバインドと重複しています
+Possible menu or heuristic overlap	メニュー専用または競合の可能性あり
+No conflicts detected	競合は検出されませんでした
+System or modifier key (not bindable)	システムキーまたは修飾キー (割り当て不可)
+Your current hotkey	現在のホットキー
+Free key	空きキー
+Menu-only or possible overlap	メニュー内のみ、または競合の可能性あり
+Used by another mod	他の MOD が使用中
+Vanilla control or conflict detected	バニラ操作または競合を検出
+... and %zu more	... 他 %zu 件

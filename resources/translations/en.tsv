@@ -320,3 +320,48 @@ Presets	Presets
 Reactive	Reactive
 Reactive (On)	Reactive (On)
 Arousal / hour	Arousal / hour
+General & Hotkey	General & Hotkey
+Display & Camera	Display & Camera
+Thumbnails & Cache	Thumbnails & Cache
+Tools & Status	Tools & Status
+Current Hotkey: {}	Current Hotkey: {}
+Press any key... (Esc: Cancel, Del: Clear)	Press any key... (Esc: Cancel, Del: Clear)
+Bind Key	Bind Key
+Browse Free Keys...	Browse Free Keys...
+Overlap: {}	Overlap: {}
+Scanned bindings: {}	Scanned bindings: {}
+Rescan	Rescan
+Initial Camera Framing	Initial Camera Framing
+Keybind Scanner	Keybind Scanner
+Tattoo Pack Verification	Tattoo Pack Verification
+Select Hotkey	Select Hotkey
+Highlight Free Only	Highlight Free Only
+Free	Free
+Caution	Caution
+Mod Used	Mod Used
+Vanilla / Conflict	Vanilla / Conflict
+Current	Current
+Recommended free keys:	Recommended free keys:
+Hotkey Conflict Detected	Hotkey Conflict Detected
+Selected key: {}	Selected key: {}
+Warning: This key is a reserved Skyrim or system control key.	Warning: This key is a reserved Skyrim or system control key.
+This key already overlaps one or more detected bindings:	This key already overlaps one or more detected bindings:
+Pick a Free Key	Pick a Free Key
+Use Anyway	Use Anyway
+Tier 2: KeybindInspector Live	Tier 2: KeybindInspector Live
+Tier 1: Embedded Passive	Tier 1: Embedded Passive
+Scanner initializing	Scanner initializing
+Scanning installed mod keybinds...	Scanning installed mod keybinds...
+Keybind scan failed.	Keybind scan failed.
+No hotkey assigned. Use Bind Key or Browse Free Keys.	No hotkey assigned. Use Bind Key or Browse Free Keys.
+Critical conflict detected	Critical conflict detected
+Hotkey overlaps another binding	Hotkey overlaps another binding
+Possible menu or heuristic overlap	Possible menu or heuristic overlap
+No conflicts detected	No conflicts detected
+System or modifier key (not bindable)	System or modifier key (not bindable)
+Your current hotkey	Your current hotkey
+Free key	Free key
+Menu-only or possible overlap	Menu-only or possible overlap
+Used by another mod	Used by another mod
+Vanilla control or conflict detected	Vanilla control or conflict detected
+... and %zu more	... and %zu more

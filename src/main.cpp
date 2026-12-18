@@ -16,6 +16,7 @@
 #include "native/NativeThumbnailRuntime.h"
 #include "native/NativeAssetAuditRuntime.h"
 #include "native/OfficialMenuFrameworkAdapter.h"
+#include "native/LauncherHotkeyPresentation.h"
 #include "integrations/SLOArousedProvider.h"
 #include "integrations/KeybindConflictBridge.h"
 #include "integrations/SkyrimKeybindRuntime.h"
@@ -436,6 +437,7 @@ std::unique_ptr<runtime::LivePreviewSetting> g_livePreviewSetting;
 std::shared_ptr<native::BrowserCameraPreferenceStore> g_browserCameraPreferences;
 SKSEMenuFramework::Model::InputEvent* g_hotkeyInputEvent{};
 SKSEMenuFramework::Model::Event* g_menuLifecycleEvent{};
+native::HotkeyCaptureSession g_hotkeyCaptureSession;
 
 }  // namespace
 
@@ -448,6 +450,15 @@ bool __stdcall onMenuHotkeyInput(RE::InputEvent* event) {
     }
     const auto* button = event->AsButtonEvent();
     if (!button) {
+        return false;
+    }
+    if (g_hotkeyCaptureSession.isCapturing()) {
+        if (event->GetDevice() == RE::INPUT_DEVICE::kKeyboard) {
+            if (button->IsDown()) {
+                g_hotkeyCaptureSession.submitKeyboardScanCode(button->GetIDCode());
+            }
+            return true;
+        }
         return false;
     }
     auto* ui = RE::UI::GetSingleton();
@@ -1138,7 +1149,9 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse) {
             }, g_languageSetting.get(), g_tattoosPerRowSetting.get(),
             g_thumbnailTierSetting.get(), g_livePreviewSetting.get(),
             &g_nativeSlotWorkflowRuntime,
-            g_nativeAssetAuditRuntime.get());
+            g_nativeAssetAuditRuntime.get(),
+            g_keybindConflictBridge.get(),
+            &g_hotkeyCaptureSession);
     });
     nativeMenu.setOpenGuard([] {
         auto* ui = RE::UI::GetSingleton();

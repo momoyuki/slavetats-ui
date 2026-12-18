@@ -320,3 +320,48 @@ Presets	预设
 Reactive	动态响应
 Reactive (On)	动态响应 (开启)
 Arousal / hour	兴奋度 / 小时
+General & Hotkey	常规与快捷键
+Display & Camera	显示与镜头
+Thumbnails & Cache	缩略图与缓存
+Tools & Status	工具与状态
+Current Hotkey: {}	当前快捷键: {}
+Press any key... (Esc: Cancel, Del: Clear)	请按任意键... (Esc: 取消, Del: 清除)
+Bind Key	绑定按键
+Browse Free Keys...	浏览空闲按键...
+Overlap: {}	冲突项: {}
+Scanned bindings: {}	已扫描绑定数: {}
+Rescan	重新扫描
+Initial Camera Framing	初始镜头构图
+Keybind Scanner	按键扫描器
+Tattoo Pack Verification	纹身包校验
+Select Hotkey	选择快捷键
+Highlight Free Only	仅高亮空闲按键
+Free	空闲
+Caution	注意
+Mod Used	模组占用
+Vanilla / Conflict	原版 / 冲突
+Current	当前绑定
+Recommended free keys:	推荐空闲按键:
+Hotkey Conflict Detected	检测到快捷键冲突
+Selected key: {}	已选按键: {}
+Warning: This key is a reserved Skyrim or system control key.	警告: 此按键为 Skyrim 或系统保留控制键。
+This key already overlaps one or more detected bindings:	此按键与以下已检测到的绑定存在冲突:
+Pick a Free Key	选择空闲按键
+Use Anyway	仍然使用
+Tier 2: KeybindInspector Live	Tier 2: KeybindInspector 实时联动
+Tier 1: Embedded Passive	Tier 1: 内置静态扫描
+Scanner initializing	扫描器初始化中
+Scanning installed mod keybinds...	正在扫描已安装模组的快捷键...
+Keybind scan failed.	快捷键扫描失败。
+No hotkey assigned. Use Bind Key or Browse Free Keys.	未分配快捷键。请使用“绑定按键”或“浏览空闲按键...”。
+Critical conflict detected	检测到严重冲突
+Hotkey overlaps another binding	快捷键与其他绑定重叠
+Possible menu or heuristic overlap	可能存在菜单内或启发式重叠
+No conflicts detected	未检测到冲突
+System or modifier key (not bindable)	系统键或修饰键 (不可绑定)
+Your current hotkey	当前快捷键
+Free key	空闲按键
+Menu-only or possible overlap	仅限菜单内或可能冲突
+Used by another mod	已被其他模组占用
+Vanilla control or conflict detected	原版控制键或检测到冲突
+... and %zu more	... 另有 %zu 项

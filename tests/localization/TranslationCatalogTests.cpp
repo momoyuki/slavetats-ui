@@ -75,6 +75,12 @@ int main(int argc, char** argv) {
                 expect(std::string(shipped.text(language, "Reactive / Arousal (SLO Aroused NG)")) != "Reactive / Arousal (SLO Aroused NG)", "reactive section title translated");
                 expect(std::string(shipped.text(language, "React to SLO Aroused NG")) != "React to SLO Aroused NG", "reactive checkbox translated");
                 expect(std::string(shipped.text(language, "Updates live in-game once Edit Appearance closes.")) != "Updates live in-game once Edit Appearance closes.", "reactive helper text translated");
+                expect(std::string(shipped.text(language, "General & Hotkey")) != "General & Hotkey", "launcher general tab translated");
+                expect(std::string(shipped.text(language, "Bind Key")) != "Bind Key", "bind key button translated");
+                expect(std::string(shipped.text(language, "Browse Free Keys...")) != "Browse Free Keys...", "browse free keys button translated");
+                expect(std::string(shipped.text(language, "Hotkey Conflict Detected")) != "Hotkey Conflict Detected", "conflict guard modal title translated");
+                expect(std::string(shipped.text(language, "Pick a Free Key")) != "Pick a Free Key", "pick free key button translated");
+                expect(std::string(shipped.text(language, "Use Anyway")) != "Use Anyway", "use anyway button translated");
             }
         }
         std::filesystem::remove_all(dir);

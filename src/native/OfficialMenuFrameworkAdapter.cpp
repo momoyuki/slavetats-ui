@@ -1,4 +1,7 @@
 #include "native/OfficialMenuFrameworkAdapter.h"
+#include "native/LauncherHotkeyPresentation.h"
+#include "integrations/KeybindConflictBridge.h"
+#include "keybind/KeyCode.h"
 #include "textures/TextureResolver.h"
 #include "runtime/HotkeyBinding.h"
 
@@ -3526,6 +3529,329 @@ std::string_view launcherModVersionLabel() noexcept {
     return "SlaveTats UI v" SLAVETATSUI_VERSION " (" SLAVETATSUI_GIT_REVISION ")";
 }
 
+namespace {
+
+struct KeyTileColors {
+    ImGuiMCP::ImVec4 button;
+    ImGuiMCP::ImVec4 hovered;
+    ImGuiMCP::ImVec4 active;
+    ImGuiMCP::ImVec4 text;
+    bool highlightBorder{false};
+};
+
+KeyTileColors resolveKeyTileColors(const KeyTilePresentation& tile) noexcept {
+    switch (tile.role) {
+    case KeyTileVisualRole::ActiveCurrent:
+        return KeyTileColors{
+            .button = {0.16F, 0.36F, 0.68F, 1.0F},
+            .hovered = {0.22F, 0.46F, 0.80F, 1.0F},
+            .active = {0.12F, 0.28F, 0.56F, 1.0F},
+            .text = {0.95F, 0.98F, 1.0F, 1.0F},
+            .highlightBorder = true,
+        };
+    case KeyTileVisualRole::Free:
+        return KeyTileColors{
+            .button = {0.16F, 0.45F, 0.24F, 1.0F},
+            .hovered = {0.22F, 0.58F, 0.32F, 1.0F},
+            .active = {0.12F, 0.35F, 0.18F, 1.0F},
+            .text = {0.92F, 1.0F, 0.94F, 1.0F},
+        };
+    case KeyTileVisualRole::Caution:
+        return KeyTileColors{
+            .button = {0.55F, 0.46F, 0.12F, tile.dimmed ? 0.35F : 1.0F},
+            .hovered = {0.68F, 0.58F, 0.18F, 1.0F},
+            .active = {0.45F, 0.38F, 0.10F, 1.0F},
+            .text = {1.0F, 0.96F, 0.82F, tile.dimmed ? 0.45F : 1.0F},
+        };
+    case KeyTileVisualRole::ModUsed:
+        return KeyTileColors{
+            .button = {0.62F, 0.34F, 0.12F, tile.dimmed ? 0.35F : 1.0F},
+            .hovered = {0.76F, 0.42F, 0.16F, 1.0F},
+            .active = {0.50F, 0.28F, 0.10F, 1.0F},
+            .text = {1.0F, 0.94F, 0.88F, tile.dimmed ? 0.45F : 1.0F},
+        };
+    case KeyTileVisualRole::VanillaOrConflict:
+        return KeyTileColors{
+            .button = {0.60F, 0.16F, 0.16F, tile.dimmed ? 0.35F : 1.0F},
+            .hovered = {0.74F, 0.22F, 0.22F, 1.0F},
+            .active = {0.48F, 0.12F, 0.12F, 1.0F},
+            .text = {1.0F, 0.90F, 0.90F, tile.dimmed ? 0.45F : 1.0F},
+        };
+    case KeyTileVisualRole::DisabledSystem:
+    default:
+        return KeyTileColors{
+            .button = {0.22F, 0.23F, 0.25F, 0.55F},
+            .hovered = {0.22F, 0.23F, 0.25F, 0.55F},
+            .active = {0.22F, 0.23F, 0.25F, 0.55F},
+            .text = {0.62F, 0.64F, 0.68F, 0.70F},
+        };
+    }
+}
+
+ImGuiMCP::ImVec4 resolveBannerColor(HotkeyBannerTone tone) noexcept {
+    switch (tone) {
+    case HotkeyBannerTone::Free:
+        return {0.42F, 0.90F, 0.52F, 1.0F};
+    case HotkeyBannerTone::Warning:
+        return {0.96F, 0.84F, 0.32F, 1.0F};
+    case HotkeyBannerTone::OrangeUsed:
+        return {1.0F, 0.64F, 0.28F, 1.0F};
+    case HotkeyBannerTone::Critical:
+    case HotkeyBannerTone::Failed:
+        return {1.0F, 0.40F, 0.40F, 1.0F};
+    case HotkeyBannerTone::Scanning:
+        return {0.58F, 0.82F, 1.0F, 1.0F};
+    case HotkeyBannerTone::Unbound:
+    default:
+        return {0.75F, 0.78F, 0.82F, 1.0F};
+    }
+}
+
+const keybind::KeyStatusSummary* findKeyStatusSummary(
+    const integrations::HotkeyConflictSnapshot& snapshot,
+    std::uint32_t dxScanCode) noexcept {
+    for (const auto& item : snapshot.keyboardMap) {
+        if (item.dxScanCode == dxScanCode) {
+            return &item;
+        }
+    }
+    return nullptr;
+}
+
+void renderConflictGuardModal(
+    LauncherHotkeyController& controller,
+    const LauncherHotkeyController::CommitKeyFn& commitKey) {
+    if (controller.conflictGuardOpen() && !ui::IsPopupOpen("Hotkey Conflict Detected")) {
+        ui::OpenPopup("Hotkey Conflict Detected");
+    }
+    if (!ui::IsPopupOpen("Hotkey Conflict Detected")) {
+        return;
+    }
+
+    const auto* viewport = ImGuiMCP::GetMainViewport();
+    const auto modalLayout = viewport
+        ? calculateConfirmationModalLayout(
+              {viewport->Pos.x, viewport->Pos.y},
+              {viewport->Size.x, viewport->Size.y})
+        : calculateConfirmationModalLayout({0.0F, 0.0F}, {1920.0F, 1080.0F});
+    if (viewport) {
+        ImGuiMCP::SetNextWindowPos(
+            {modalLayout.center.x, modalLayout.center.y},
+            ImGuiMCP::ImGuiCond_Appearing,
+            {0.5F, 0.5F});
+    }
+    ImGuiMCP::SetNextWindowSizeConstraints(
+        {std::max(modalLayout.minWidth, 460.0F), 0.0F},
+        {std::max(modalLayout.maxWidth, 640.0F), modalLayout.maxHeight});
+
+    if (ui::BeginPopupModal("Hotkey Conflict Detected", nullptr,
+            ImGuiMCP::ImGuiWindowFlags_AlwaysAutoResize |
+            ImGuiMCP::ImGuiWindowFlags_NoSavedSettings)) {
+        const auto candidateName = formatKeyDisplayName(controller.pendingCandidateKey());
+        const auto& eval = controller.pendingEvaluation();
+        const auto keyCode = controller.pendingCandidateKey().value_or(0);
+        const auto keyHeader = std::format("{} (0x{:02X})", candidateName, keyCode);
+        const auto headerLine = translatedFormat("Selected key: {}", keyHeader);
+        ui::TextUnformatted(headerLine.c_str());
+
+        if (keybind::isReservedSystemKey(keyCode)) {
+            ImGuiMCP::TextColored(
+                resolveBannerColor(HotkeyBannerTone::Critical), "%s",
+                tr("Warning: This key is a reserved Skyrim or system control key."));
+        } else {
+            ImGuiMCP::TextColored(
+                resolveBannerColor(HotkeyBannerTone::OrangeUsed), "%s",
+                tr("This key already overlaps one or more detected bindings:"));
+        }
+
+        ImGuiMCP::Spacing();
+        constexpr std::size_t kMaxGuardRows = 6;
+        if (!eval.conflicts.empty()) {
+            const std::size_t shown = std::min(eval.conflicts.size(), kMaxGuardRows);
+            for (std::size_t i = 0; i < shown; ++i) {
+                const auto line = std::string("- ") + formatConflictSummaryLine(eval.conflicts[i]);
+                ui::TextUnformatted(line.c_str());
+            }
+            if (eval.conflicts.size() > shown) {
+                ui::Text("... and %zu more", eval.conflicts.size() - shown);
+            }
+        }
+        ImGuiMCP::Spacing();
+        ImGuiMCP::Separator();
+        ImGuiMCP::Spacing();
+
+        if (ui::Button("Pick a Free Key")) {
+            controller.choosePickFreeKeyFromGuard();
+            ImGuiMCP::CloseCurrentPopup();
+        }
+        ImGuiMCP::SameLine();
+        if (ui::Button("Use Anyway")) {
+            (void)controller.confirmUseAnyway(commitKey);
+            ImGuiMCP::CloseCurrentPopup();
+        }
+        ImGuiMCP::SameLine();
+        if (ui::Button("Cancel")) {
+            controller.cancelConflictGuard();
+            ImGuiMCP::CloseCurrentPopup();
+        }
+        ImGuiMCP::EndPopup();
+    }
+}
+
+void renderVisualKeyboardModal(
+    LauncherHotkeyController& controller,
+    const integrations::HotkeyConflictSnapshot& snapshot,
+    std::optional<std::uint32_t> currentHotkey,
+    const LauncherHotkeyController::EvaluateKeyFn& evaluateKey,
+    const LauncherHotkeyController::CommitKeyFn& commitKey) {
+    if (controller.visualKeyboardOpen() && !ui::IsPopupOpen("Select Hotkey")) {
+        ui::OpenPopup("Select Hotkey");
+    }
+    if (!ui::IsPopupOpen("Select Hotkey")) {
+        return;
+    }
+
+    const auto* viewport = ImGuiMCP::GetMainViewport();
+    const float vpW = viewport ? viewport->Size.x : 1920.0F;
+    const float vpH = viewport ? viewport->Size.y : 1080.0F;
+    const float modalW = std::clamp(vpW * 0.72F, 680.0F, 980.0F);
+    const float modalH = std::clamp(vpH * 0.62F, 430.0F, 620.0F);
+    if (viewport) {
+        ImGuiMCP::SetNextWindowPos(
+            {viewport->Pos.x + vpW * 0.5F, viewport->Pos.y + vpH * 0.5F},
+            ImGuiMCP::ImGuiCond_Appearing,
+            {0.5F, 0.5F});
+    }
+    ImGuiMCP::SetNextWindowSize({modalW, modalH}, ImGuiMCP::ImGuiCond_Appearing);
+
+    if (ui::BeginPopupModal("Select Hotkey", nullptr,
+            ImGuiMCP::ImGuiWindowFlags_NoSavedSettings |
+            ImGuiMCP::ImGuiWindowFlags_NoCollapse)) {
+        bool highlightFreeOnly = controller.highlightFreeOnly();
+        if (ui::Checkbox("Highlight Free Only", &highlightFreeOnly)) {
+            controller.setHighlightFreeOnly(highlightFreeOnly);
+        }
+        ImGuiMCP::SameLine(0.0F, 20.0F);
+        ImGuiMCP::TextColored({0.42F, 0.90F, 0.52F, 1.0F}, "%s", tr("Free"));
+        ImGuiMCP::SameLine();
+        ImGuiMCP::TextColored({0.96F, 0.84F, 0.32F, 1.0F}, "%s", tr("Caution"));
+        ImGuiMCP::SameLine();
+        ImGuiMCP::TextColored({1.0F, 0.64F, 0.28F, 1.0F}, "%s", tr("Mod Used"));
+        ImGuiMCP::SameLine();
+        ImGuiMCP::TextColored({1.0F, 0.40F, 0.40F, 1.0F}, "%s", tr("Vanilla / Conflict"));
+        ImGuiMCP::SameLine();
+        ImGuiMCP::TextColored({0.45F, 0.72F, 1.0F, 1.0F}, "%s", tr("Current"));
+
+        if (!snapshot.recommendedFreeKeys.empty()) {
+            ImGuiMCP::Spacing();
+            ui::TextUnformatted(tr("Recommended free keys:"));
+            const std::size_t maxChips = std::min<std::size_t>(snapshot.recommendedFreeKeys.size(), 8);
+            for (std::size_t i = 0; i < maxChips; ++i) {
+                ImGuiMCP::SameLine();
+                const auto scanCode = snapshot.recommendedFreeKeys[i];
+                const auto chipLabel = formatKeyDisplayName(scanCode) + "##RecChip_" + std::to_string(scanCode);
+                ImGuiMCP::PushStyleColor(ImGuiMCP::ImGuiCol_Button, {0.16F, 0.45F, 0.24F, 1.0F});
+                ImGuiMCP::PushStyleColor(ImGuiMCP::ImGuiCol_ButtonHovered, {0.22F, 0.58F, 0.32F, 1.0F});
+                if (ImGuiMCP::Button(chipLabel.c_str())) {
+                    (void)controller.selectCandidateKey(scanCode, evaluateKey, commitKey);
+                }
+                ImGuiMCP::PopStyleColor(2);
+            }
+        }
+
+        ImGuiMCP::Spacing();
+        ImGuiMCP::Separator();
+        ImGuiMCP::Spacing();
+
+        const float availWidth = std::max(ImGuiMCP::GetContentRegionAvail().x, 480.0F);
+        const float unitPx = std::clamp(availWidth / 23.0F, 22.0F, 42.0F);
+        const float keyHeight = std::clamp(unitPx * 0.92F, 24.0F, 38.0F);
+        const float rowStep = keyHeight + 4.0F;
+        const auto gridOrigin = ImGuiMCP::GetCursorPos();
+
+        for (const auto& layout : keybind::keyboardLayoutRows()) {
+            const auto* summary = findKeyStatusSummary(snapshot, layout.dxScanCode);
+            const auto tile = classifyKeyboardTile(
+                layout.dxScanCode, summary, currentHotkey, controller.highlightFreeOnly());
+            const auto colors = resolveKeyTileColors(tile);
+
+            ImGuiMCP::SetCursorPos({
+                gridOrigin.x + layout.col * unitPx,
+                gridOrigin.y + static_cast<float>(layout.row) * rowStep,
+            });
+
+            ImGuiMCP::BeginDisabled(!tile.interactive);
+            ImGuiMCP::PushStyleColor(ImGuiMCP::ImGuiCol_Button, colors.button);
+            ImGuiMCP::PushStyleColor(ImGuiMCP::ImGuiCol_ButtonHovered, colors.hovered);
+            ImGuiMCP::PushStyleColor(ImGuiMCP::ImGuiCol_ButtonActive, colors.active);
+            ImGuiMCP::PushStyleColor(ImGuiMCP::ImGuiCol_Text, colors.text);
+            int styleVarCount = 0;
+            int extraColorCount = 0;
+            if (colors.highlightBorder) {
+                ImGuiMCP::PushStyleColor(ImGuiMCP::ImGuiCol_Border, {0.55F, 0.85F, 1.0F, 1.0F});
+                ImGuiMCP::PushStyleVar(ImGuiMCP::ImGuiStyleVar_FrameBorderSize, 2.0F);
+                extraColorCount = 1;
+                styleVarCount = 1;
+            }
+
+            const std::string btnId =
+                std::string(layout.label) + "##KB_" + std::to_string(layout.dxScanCode);
+            const float btnWidth = std::max(layout.widthUnits * unitPx - 3.0F, 16.0F);
+            if (ImGuiMCP::Button(btnId.c_str(), {btnWidth, keyHeight})) {
+                (void)controller.selectCandidateKey(layout.dxScanCode, evaluateKey, commitKey);
+            }
+            if (ImGuiMCP::BeginItemTooltip()) {
+                const auto name = formatKeyDisplayName(layout.dxScanCode);
+                const auto title = std::format("{} (0x{:02X})", name, layout.dxScanCode);
+                ui::TextUnformatted(title.c_str());
+                ui::TextUnformatted(tr(tile.statusKey.c_str()));
+                if (summary && !summary->bindings.empty()) {
+                    ImGuiMCP::Separator();
+                    const std::size_t maxTipBindings = std::min<std::size_t>(summary->bindings.size(), 5);
+                    for (std::size_t i = 0; i < maxTipBindings; ++i) {
+                        const auto& b = summary->bindings[i];
+                        const auto line = b.actionName.empty()
+                            ? b.modName
+                            : (b.modName + " - " + b.actionName);
+                        ui::TextUnformatted(line.c_str());
+                    }
+                    if (summary->bindings.size() > maxTipBindings) {
+                        ui::Text("... and %zu more", summary->bindings.size() - maxTipBindings);
+                    }
+                }
+                ImGuiMCP::EndTooltip();
+            }
+
+            if (styleVarCount > 0) {
+                ImGuiMCP::PopStyleVar(styleVarCount);
+            }
+            ImGuiMCP::PopStyleColor(4 + extraColorCount);
+            ImGuiMCP::EndDisabled();
+        }
+
+        ImGuiMCP::SetCursorPos({gridOrigin.x, gridOrigin.y + 6.0F * rowStep + 8.0F});
+        ImGuiMCP::Dummy({1.0F, 2.0F});
+        ImGuiMCP::Separator();
+        ImGuiMCP::Spacing();
+        if (ui::Button("Close")) {
+            controller.closeVisualKeyboard();
+            ImGuiMCP::CloseCurrentPopup();
+        }
+
+        if (controller.conflictGuardOpen()) {
+            renderConflictGuardModal(controller, commitKey);
+        }
+        if (!controller.visualKeyboardOpen()) {
+            ImGuiMCP::CloseCurrentPopup();
+        }
+        ImGuiMCP::EndPopup();
+    } else {
+        controller.closeVisualKeyboard();
+    }
+}
+
+}  // namespace
+
 bool OfficialMenuFrameworkAdapter::renderLauncher(
     runtime::HotkeyBinding& hotkey, runtime::MenuSideSetting& menuSide,
     runtime::ThumbnailCacheSetting& cacheSetting,
@@ -3535,85 +3861,57 @@ bool OfficialMenuFrameworkAdapter::renderLauncher(
     runtime::ThumbnailTierSetting* thumbnailTier,
     runtime::LivePreviewSetting* livePreview,
     NativeSlotWorkflowRuntime* slotRuntime,
-    NativeAssetAuditRuntime* assetAudit) {
+    NativeAssetAuditRuntime* assetAudit,
+    integrations::KeybindConflictBridge* keybindBridge,
+    HotkeyCaptureSession* hotkeyCaptureSession) {
+    static LauncherHotkeyController hotkeyController;
+    if (keybindBridge) {
+        keybindBridge->ensureStarted(hotkey.key());
+    }
+
+    auto evaluateCandidate = [keybindBridge](std::uint32_t dxScanCode) {
+        if (keybindBridge) {
+            return keybindBridge->evaluateKey(dxScanCode);
+        }
+        integrations::KeyEvaluation eval{};
+        eval.dxScanCode = dxScanCode;
+        return eval;
+    };
+    auto commitHotkey = [&hotkey, keybindBridge](std::optional<std::uint32_t> nextKey) {
+        if (!hotkey.select(nextKey)) {
+            return false;
+        }
+        if (keybindBridge) {
+            keybindBridge->notifyHotkeyChanged(nextKey);
+        }
+        return true;
+    };
+
+    if (hotkeyCaptureSession && hotkeyController.capturingKey()) {
+        if (const auto captured = hotkeyCaptureSession->consumePendingScanCode()) {
+            (void)hotkeyController.handleCapturedKey(
+                *captured, evaluateCandidate, commitHotkey, hotkeyCaptureSession);
+        }
+    }
+
+    const integrations::HotkeyConflictSnapshot conflictSnapshot = keybindBridge
+        ? keybindBridge->snapshot()
+        : integrations::HotkeyConflictSnapshot{
+              .currentHotkey = hotkey.key(),
+          };
+    const auto hotkeyBanner = buildHotkeyStatusBanner(conflictSnapshot);
+
     if (language) {
         localization::selectLanguage(language->language());
-        static bool languageSaveFailed = false;
-        const char* selectedLanguageName = language->language().c_str();
-        for (const auto& option : localization::catalog().languages())
-            if (option.code == language->language()) selectedLanguageName = option.name.c_str();
-        if (ui::BeginCombo("Language", selectedLanguageName)) {
-            for (const auto& candidate : localization::catalog().languages()) {
-                const bool selected = language->language() == candidate.code;
-                ImGuiMCP::PushID(candidate.code.c_str());
-                if (ImGuiMCP::Selectable(candidate.name.c_str(), selected))
-                    languageSaveFailed = !language->select(candidate.code);
-                if (selected) ImGuiMCP::SetItemDefaultFocus();
-                ImGuiMCP::PopID();
-            }
-            ImGuiMCP::EndCombo();
-        }
-        if (languageSaveFailed) ui::TextUnformatted(tr("Could not save the language setting."));
-        ui::TextWrapped("Enable Chinese, Korean and Japanese glyphs and choose a compatible font in SKSE Menu Framework settings.");
     }
     ui::TextUnformatted(tr("Open SlaveTatsUI when you are ready to browse tattoos."));
-    ui::TextUnformatted(launcherModVersionLabel().data());
-    const auto hotkeyLabel = hotkey.label();
-    static bool hotkeySaveFailed = false;
-    if (ui::BeginCombo("Hotkey", tr(hotkeyLabel.c_str()))) {
-        const auto selectedKey = hotkey.key();
-        for (const auto& option : runtime::hotkeyOptions()) {
-            const bool selected = option.key == selectedKey;
-            if (ui::Selectable(option.label.data(), selected)) {
-                hotkeySaveFailed = !hotkey.select(option.key);
-            }
-            if (selected) {
-                ImGuiMCP::SetItemDefaultFocus();
-            }
-        }
-        ImGuiMCP::EndCombo();
-    }
-    if (hotkeySaveFailed) {
-        ui::TextUnformatted(tr("Could not save the hotkey setting."));
-    }
-    static bool menuSideSaveFailed = false;
-    const auto selectedSide = menuSide.side();
-    if (ui::BeginCombo(
-            "Browser position", selectedSide == runtime::MenuSide::left ? tr("Left") : tr("Right"))) {
-        for (const auto side : {runtime::MenuSide::left, runtime::MenuSide::right}) {
-            const char* label = side == runtime::MenuSide::left ? "Left" : "Right";
-            const bool selected = side == selectedSide;
-            if (ui::Selectable(label, selected)) {
-                menuSideSaveFailed = !menuSide.select(side);
-            }
-            if (selected) ImGuiMCP::SetItemDefaultFocus();
-        }
-        ImGuiMCP::EndCombo();
-    }
-    if (menuSideSaveFailed) {
-        ui::TextUnformatted(tr("Could not save the browser position."));
-    }
-    if (livePreview) {
-        static bool livePreviewSaveFailed = false;
-        bool enabled = livePreview->enabled();
-        if (ui::Checkbox("Live Preview", &enabled)) {
-            livePreviewSaveFailed = !livePreview->select(enabled);
-            if (!livePreviewSaveFailed && slotRuntime) {
-                slotRuntime->setCatalogPreviewEnabled(enabled);
-                if (!enabled &&
-                    (slotRuntime->catalogPreviewActive() ||
-                        slotRuntime->catalogPreviewStarting())) {
-                    (void)slotRuntime->closeCatalogPreview(false);
-                }
-            }
-        }
-        if (slotRuntime) slotRuntime->setCatalogPreviewEnabled(livePreview->enabled());
-        if (livePreviewSaveFailed) {
-            ui::TextUnformatted(tr("Could not save the live preview setting."));
-        }
-    }
-    // Cache build / clear / limit share one exclusive lane. Lock size and limit
-    // controls while any of them is busy so Cancel can unlock a mid-build change.
+    ImGuiMCP::SameLine();
+    ImGuiMCP::TextDisabled("%s", launcherModVersionLabel().data());
+    ImGuiMCP::Spacing();
+
+    // Keep Build Thumbnail Cache aligned with the size the browser will ask for.
+    // Recompute when viewport / per-row / tier changes, or until a non-empty catalog
+    // count is observed (async catalog load can briefly report zero).
     thumbnails.pumpDiskCacheBuild();
     auto buildStatus = thumbnails.diskCacheBuildStatus();
     auto clearState = thumbnails.diskCacheClearState();
@@ -3621,93 +3919,7 @@ bool OfficialMenuFrameworkAdapter::renderLauncher(
     const bool cacheOpsBusy = buildStatus.active ||
         clearState == ThumbnailCacheClearState::pending ||
         limitState == ThumbnailCacheClearState::pending;
-    if (tattoosPerRow) {
-        static bool tattoosPerRowSaveFailed = false;
-        int count = static_cast<int>(tattoosPerRow->count());
-        ImGuiMCP::BeginDisabled(cacheOpsBusy);
-        if (ui::SliderInt(
-                "Tattoos per row",
-                &count,
-                static_cast<int>(runtime::TattoosPerRowSetting::minimumCount),
-                static_cast<int>(runtime::TattoosPerRowSetting::maximumCount))) {
-            tattoosPerRowSaveFailed =
-                !tattoosPerRow->select(static_cast<std::uint32_t>(count));
-        }
-        ImGuiMCP::EndDisabled();
-        if (tattoosPerRowSaveFailed) {
-            ui::TextUnformatted(tr("Could not save the tattoos per row setting."));
-        }
-    }
-    if (thumbnailTier) {
-        static bool thumbnailTierSaveFailed = false;
-        static std::string selectedTierLabel;
-        if (thumbnailTier->automatic()) selectedTierLabel = tr("Automatic");
-        else selectedTierLabel = std::to_string(*thumbnailTier->manualTier());
-        ImGuiMCP::BeginDisabled(cacheOpsBusy);
-        if (ui::BeginCombo("Thumbnail size", selectedTierLabel.c_str())) {
-            const bool automaticSelected = thumbnailTier->automatic();
-            if (ui::Selectable("Automatic", automaticSelected)) {
-                thumbnailTierSaveFailed = !thumbnailTier->selectAutomatic();
-            }
-            if (automaticSelected) ImGuiMCP::SetItemDefaultFocus();
-            for (const auto tier : runtime::ThumbnailTierPolicy::tiers) {
-                const auto label = std::to_string(tier);
-                const bool selected = thumbnailTier->manualTier() == tier;
-                if (ImGuiMCP::Selectable(label.c_str(), selected)) {
-                    thumbnailTierSaveFailed = !thumbnailTier->selectManual(tier);
-                }
-                if (selected) ImGuiMCP::SetItemDefaultFocus();
-            }
-            ImGuiMCP::EndCombo();
-        }
-        ImGuiMCP::EndDisabled();
-        if (thumbnailTierSaveFailed) {
-            ui::TextUnformatted(tr("Could not save the thumbnail size setting."));
-        }
-    }
-    ui::TextWrapped(
-        "Thumbnail size follows the game resolution and tattoos per row. Choose Automatic, or pick a size from 64 to 512 in 64-pixel steps. Disk cache limit is automatic up to 1024 MiB, or set manually up to 4096 MiB. Use Build Thumbnail Cache to rebuild; Cancel stops an in-progress build so you can change size; Clear Thumbnail Cache resets files.");
-    static bool cameraOffsetSaveFailed = false;
-    for (const auto side : {runtime::MenuSide::left, runtime::MenuSide::right}) {
-        float offset = menuSide.initialCameraOffset(side);
-        const char* label = side == runtime::MenuSide::left
-            ? "Opening frame X offset (Left)"
-            : "Opening frame X offset (Right)";
-        if (ui::SliderFloat(label, &offset, -0.15F, 0.15F, "%.2f")) {
-            cameraOffsetSaveFailed = !menuSide.setInitialCameraOffset(side, offset);
-        }
-    }
-    if (cameraOffsetSaveFailed) {
-        ui::TextUnformatted(tr("Could not save the initial camera position."));
-    }
-    static bool cameraPanSaveFailed = false;
-    for (const auto side : {runtime::MenuSide::left, runtime::MenuSide::right}) {
-        auto pan = menuSide.initialCameraPan(side);
-        const char* xLabel = side == runtime::MenuSide::left
-            ? "Initial Pan X (Left)" : "Initial Pan X (Right)";
-        const char* yLabel = side == runtime::MenuSide::left
-            ? "Initial Pan Y (Left)" : "Initial Pan Y (Right)";
-        bool changed = ui::InputFloat(xLabel, &pan.x, 0.0F, 0.0F, "%.1f");
-        changed = ui::InputFloat(yLabel, &pan.y, 0.0F, 0.0F, "%.1f") || changed;
-        if (changed) cameraPanSaveFailed = !menuSide.setInitialCameraPan(side, pan);
-    }
-    if (cameraPanSaveFailed) {
-        ui::TextUnformatted(tr("Could not save the initial camera Pan."));
-    }
-    if (clearSavedCameraViews) {
-        static std::optional<bool> savedCameraViewsCleared;
-        if (ui::Button("Reset saved Player views"))
-            savedCameraViewsCleared = clearSavedCameraViews();
-        if (savedCameraViewsCleared.has_value()) {
-            ui::TextUnformatted(tr(*savedCameraViewsCleared
-                ? "Saved Player views cleared. Initial framing applies next opening."
-                : "Unable to clear saved Player views."));
-        }
-    }
-    // Keep Build Thumbnail Cache aligned with the size the browser will ask for.
-    // Recompute when viewport / per-row / tier changes, or until a non-empty catalog
-    // count is observed (async catalog load can briefly report zero).
-    // Avoid full-catalog path queries every frame once the library size is known.
+
     static std::size_t cachedTextureCount = 0;
     static std::size_t lastAppliedTextureCount = static_cast<std::size_t>(-1);
     static bool textureCountKnown = false;
@@ -3732,8 +3944,6 @@ bool OfficialMenuFrameworkAdapter::renderLauncher(
         const bool structuralChanged = lastPanelWidth != panel.size.width ||
             lastPanelHeight != panel.size.height || lastPerRow != perRow ||
             lastManual != manual;
-        // Keep polling while the cached library size is still empty so a late
-        // catalog snapshot can raise the automatic disk limit / tier.
         const bool awaitingCatalog = !textureCountKnown || cachedTextureCount == 0;
         if (!cacheOpsBusy && (structuralChanged || awaitingCatalog)) {
             lastPanelWidth = panel.size.width;
@@ -3746,164 +3956,410 @@ bool OfficialMenuFrameworkAdapter::renderLauncher(
                 (void)resolveAndApplyThumbnailTier(
                     thumbnails, &cacheSetting, thumbnailTier, tattoosPerRow, textureCount,
                     panel.size.width, panel.size.height);
-                // Tier/limit apply may have started a pending limit task.
                 limitState = thumbnails.diskCacheLimitState();
             }
         }
     }
-    const auto appliedLimit = thumbnails.diskCacheLimitMiB();
-    static bool cacheLimitSaveFailed = false;
-    static std::string cacheLimitLabel;
-    if (cacheSetting.automatic()) {
-        cacheLimitLabel = std::string(tr("Automatic")) + " (" +
-            std::to_string(appliedLimit) + " MiB)";
-    } else {
-        cacheLimitLabel = std::to_string(cacheSetting.limitMiB()) + " MiB";
-    }
-    auto applyManualDiskLimit = [&](std::uint32_t limit) {
-        if (!cacheSetting.select(limit)) {
-            cacheLimitSaveFailed = true;
-            return;
-        }
-        cacheLimitSaveFailed = false;
-        (void)thumbnails.requestDiskCacheLimit(limit, {});
-    };
-    auto applyAutomaticDiskLimit = [&] {
-        if (!cacheSetting.selectAutomatic()) {
-            cacheLimitSaveFailed = true;
-            return;
-        }
-        cacheLimitSaveFailed = false;
-        if (const auto* viewport = ImGuiMCP::GetMainViewport()) {
-            const auto panel = calculateFoundationLayout(
-                {viewport->Pos.x, viewport->Pos.y},
-                {viewport->Size.x, viewport->Size.y},
-                menuSide.side());
-            const auto textureCount = refreshTextureCount();
-            (void)resolveAndApplyThumbnailTier(
-                thumbnails, &cacheSetting, thumbnailTier, tattoosPerRow, textureCount,
-                panel.size.width, panel.size.height);
-        }
-    };
-    ImGuiMCP::BeginDisabled(cacheOpsBusy);
-    if (ui::BeginCombo("Thumbnail disk cache limit", cacheLimitLabel.c_str())) {
-        const bool automaticSelected = cacheSetting.automatic();
-        if (ui::Selectable("Automatic", automaticSelected)) {
-            applyAutomaticDiskLimit();
-        }
-        if (automaticSelected) ImGuiMCP::SetItemDefaultFocus();
-        for (const auto limit : runtime::ThumbnailCacheSetting::limitsMiB) {
-            const auto label = std::to_string(limit) + " MiB";
-            const bool selected = cacheSetting.manualLimitMiB() == limit;
-            if (ImGuiMCP::Selectable(label.c_str(), selected)) {
-                applyManualDiskLimit(limit);
+
+    if (ImGuiMCP::BeginTabBar("SlaveTatsLauncherTabs")) {
+        if (ui::BeginTabItem("General & Hotkey")) {
+            if (language) {
+                static bool languageSaveFailed = false;
+                const char* selectedLanguageName = language->language().c_str();
+                for (const auto& option : localization::catalog().languages())
+                    if (option.code == language->language()) selectedLanguageName = option.name.c_str();
+                if (ui::BeginCombo("Language", selectedLanguageName)) {
+                    for (const auto& candidate : localization::catalog().languages()) {
+                        const bool selected = language->language() == candidate.code;
+                        ImGuiMCP::PushID(candidate.code.c_str());
+                        if (ImGuiMCP::Selectable(candidate.name.c_str(), selected))
+                            languageSaveFailed = !language->select(candidate.code);
+                        if (selected) ImGuiMCP::SetItemDefaultFocus();
+                        ImGuiMCP::PopID();
+                    }
+                    ImGuiMCP::EndCombo();
+                }
+                if (languageSaveFailed) ui::TextUnformatted(tr("Could not save the language setting."));
+                ui::TextWrapped("Enable Chinese, Korean and Japanese glyphs and choose a compatible font in SKSE Menu Framework settings.");
+                ImGuiMCP::Spacing();
             }
-            if (selected) ImGuiMCP::SetItemDefaultFocus();
-        }
-        for (std::uint32_t limit = 1024U + 128U;
-             limit <= runtime::ThumbnailCacheSetting::maximumManualLimitMiB;
-             limit += 128U) {
-            const auto label = std::to_string(limit) + " MiB";
-            const bool selected = cacheSetting.manualLimitMiB() == limit;
-            if (ImGuiMCP::Selectable(label.c_str(), selected)) {
-                applyManualDiskLimit(limit);
-            }
-            if (selected) ImGuiMCP::SetItemDefaultFocus();
-        }
-        ImGuiMCP::EndCombo();
-    }
-    ImGuiMCP::EndDisabled();
-    if (cacheLimitSaveFailed) {
-        ui::TextUnformatted(tr("Could not save the disk cache limit."));
-    }
-    if (limitState == ThumbnailCacheClearState::pending)
-        ui::TextUnformatted(tr("Applying thumbnail disk cache limit..."));
-    else if (limitState == ThumbnailCacheClearState::failed)
-        ui::TextUnformatted(tr("Could not apply or save the disk cache limit."));
-    static bool cacheBuildUnavailable = false;
-    if (!cacheOpsBusy && ui::Button("Build Thumbnail Cache")) {
-        auto paths = catalog.diskCacheBuildPaths();
-        cachedTextureCount = paths.size();
-        textureCountKnown = true;
-        cacheBuildUnavailable = paths.empty();
-        if (!cacheBuildUnavailable) {
-            thumbnails.startDiskCacheBuild(std::move(paths));
-            buildStatus = thumbnails.diskCacheBuildStatus();
-        }
-    }
-    if (buildStatus.active) {
-        ui::Text("Building Thumbnail Cache: %zu / %zu", buildStatus.completed,
-            buildStatus.total);
-        ui::TextUnformatted(tr("Please keep this menu open until the build is complete."));
-        if (ui::Button("Cancel Thumbnail Cache Build")) {
-            thumbnails.cancelDiskCacheBuild();
-            buildStatus = thumbnails.diskCacheBuildStatus();
-        }
-    } else if (buildStatus.cancelled) {
-        ui::Text("Thumbnail Cache build cancelled: %zu / %zu",
-            buildStatus.completed, buildStatus.total);
-        ui::TextUnformatted(tr("Size and cache controls are unlocked. Build again after changing settings."));
-    } else if (buildStatus.total > 0) {
-        if (buildStatus.failed == 0)
-            ui::TextUnformatted(tr("Thumbnail Cache ready. You can open the Tattoo Browser."));
-        else
-            ui::Text("Thumbnail Cache build complete: %zu / %zu (%zu failed)",
-                buildStatus.completed, buildStatus.total, buildStatus.failed);
-    }
-    if (cacheBuildUnavailable)
-        ui::TextUnformatted(tr("No tattoo textures found. Thumbnail Cache was not built."));
-    ui::Text("Thumbnail Cache: %.1f / %u MiB used",
-        static_cast<double>(thumbnails.diskCacheBytes()) / (1024.0 * 1024.0),
-        thumbnails.diskCacheLimitMiB());
-    const bool opsBusyAfterBuild = buildStatus.active ||
-        clearState == ThumbnailCacheClearState::pending ||
-        limitState == ThumbnailCacheClearState::pending;
-    if (!opsBusyAfterBuild && ui::Button("Clear Thumbnail Cache"))
-        ui::OpenPopup("Clear Thumbnail Cache?");
-    if (ui::IsPopupOpen("Clear Thumbnail Cache?")) {
-        const auto* modalViewport = ImGuiMCP::GetMainViewport();
-        const auto modalLayout = modalViewport
-            ? calculateConfirmationModalLayout(
-                  {modalViewport->Pos.x, modalViewport->Pos.y},
-                  {modalViewport->Size.x, modalViewport->Size.y})
-            : calculateConfirmationModalLayout({0.0F, 0.0F}, {1920.0F, 1080.0F});
-        if (modalViewport) {
-            ImGuiMCP::SetNextWindowPos(
-                {modalLayout.center.x, modalLayout.center.y},
-                ImGuiMCP::ImGuiCond_Appearing,
-                {0.5F, 0.5F});
-        }
-        ImGuiMCP::SetNextWindowSizeConstraints(
-            {modalLayout.minWidth, 0.0F},
-            {modalLayout.maxWidth, modalLayout.maxHeight});
-        if (ui::BeginPopupModal("Clear Thumbnail Cache?", nullptr,
-                ImGuiMCP::ImGuiWindowFlags_AlwaysAutoResize |
-                ImGuiMCP::ImGuiWindowFlags_NoSavedSettings)) {
-            ImGuiMCP::PushTextWrapPos(modalLayout.wrapWidth);
-            ui::TextUnformatted(tr(
-                "Remove all cached thumbnail files from disk and clear in-memory thumbnails? Source tattoos are not deleted."));
-            ImGuiMCP::PopTextWrapPos();
-            ImGuiMCP::Spacing();
-            if (ui::Button("Clear Cache")) {
-                if (!thumbnails.requestDiskCacheClear())
-                    clearState = ThumbnailCacheClearState::failed;
-                else
-                    clearState = thumbnails.diskCacheClearState();
-                ImGuiMCP::CloseCurrentPopup();
+
+            ui::SeparatorText("Hotkey");
+            const auto currentKeyName = formatKeyDisplayName(hotkey.key());
+            const auto currentKeyText = hotkey.key()
+                ? std::format("{} (0x{:02X})", currentKeyName, *hotkey.key())
+                : std::string(tr("None"));
+            const auto hotkeySummaryLine = translatedFormat("Current Hotkey: {}", currentKeyText);
+            ui::TextUnformatted(hotkeySummaryLine.c_str());
+
+            if (hotkeyController.capturingKey()) {
+                ImGuiMCP::PushStyleColor(ImGuiMCP::ImGuiCol_Button, {0.20F, 0.48F, 0.85F, 1.0F});
+                ImGuiMCP::PushStyleColor(ImGuiMCP::ImGuiCol_ButtonHovered, {0.26F, 0.56F, 0.94F, 1.0F});
+                if (ui::Button("Press any key... (Esc: Cancel, Del: Clear)")) {
+                    hotkeyController.cancelCapture(hotkeyCaptureSession);
+                }
+                ImGuiMCP::PopStyleColor(2);
+            } else {
+                if (ui::Button("Bind Key")) {
+                    hotkeyController.startCapture(hotkeyCaptureSession);
+                }
             }
             ImGuiMCP::SameLine();
-            if (ui::Button("Keep Cache")) ImGuiMCP::CloseCurrentPopup();
-            ImGuiMCP::EndPopup();
-        }
-    }
-    if (clearState == ThumbnailCacheClearState::pending)
-        ui::TextUnformatted(tr("Clearing thumbnail cache..."));
-    else if (clearState == ThumbnailCacheClearState::failed)
-        ui::TextUnformatted(tr("Could not clear the thumbnail cache."));
-    else if (clearState == ThumbnailCacheClearState::succeeded)
-        ui::TextUnformatted(tr("Thumbnail cache cleared."));
+            if (ui::Button("Browse Free Keys...")) {
+                hotkeyController.cancelCapture(hotkeyCaptureSession);
+                hotkeyController.openVisualKeyboard(false);
+            }
+            ImGuiMCP::SameLine();
+            ImGuiMCP::BeginDisabled(!hotkey.key().has_value());
+            if (ui::Button("Clear")) {
+                (void)hotkeyController.clearHotkey(commitHotkey, hotkeyCaptureSession);
+            }
+            ImGuiMCP::EndDisabled();
 
-    if (assetAudit) {
+            if (hotkeyController.saveFailed()) {
+                ui::TextUnformatted(tr("Could not save the hotkey setting."));
+            }
+
+            if (keybindBridge) {
+                ImGuiMCP::Spacing();
+                ImGuiMCP::TextDisabled("[%s]", tr(hotkeyBanner.backendKey.c_str()));
+                ImGuiMCP::TextColored(
+                    resolveBannerColor(hotkeyBanner.tone), "%s",
+                    tr(hotkeyBanner.headlineKey.c_str()));
+                if (!hotkeyBanner.primaryTarget.empty()) {
+                    const auto targetLine = translatedFormat(
+                        "Overlap: {}", hotkeyBanner.primaryTarget);
+                    ui::TextUnformatted(targetLine.c_str());
+                } else if (hotkeyBanner.tone == HotkeyBannerTone::Free) {
+                    const auto scanSummary = translatedFormat(
+                        "Scanned bindings: {}", hotkeyBanner.totalBindings);
+                    ImGuiMCP::TextDisabled("%s", scanSummary.c_str());
+                } else if (hotkeyBanner.tone == HotkeyBannerTone::Failed &&
+                    !hotkeyBanner.errorDetail.empty()) {
+                    ui::TextUnformatted(hotkeyBanner.errorDetail.c_str());
+                }
+
+                ImGuiMCP::BeginDisabled(!hotkeyBanner.canRescan);
+                if (ui::Button("Rescan")) {
+                    keybindBridge->requestRescanAsync(hotkey.key());
+                }
+                ImGuiMCP::EndDisabled();
+
+                if (!conflictSnapshot.currentHotkeyEvaluation.conflicts.empty()) {
+                    constexpr std::size_t kMaxInlineConflicts = 3;
+                    const std::size_t shown = std::min(
+                        conflictSnapshot.currentHotkeyEvaluation.conflicts.size(),
+                        kMaxInlineConflicts);
+                    for (std::size_t i = 0; i < shown; ++i) {
+                        const auto line = std::string("  - ") +
+                            formatConflictSummaryLine(
+                                conflictSnapshot.currentHotkeyEvaluation.conflicts[i]);
+                        ui::TextUnformatted(line.c_str());
+                    }
+                }
+            }
+            ImGuiMCP::EndTabItem();
+        }
+
+        if (ui::BeginTabItem("Display & Camera")) {
+            static bool menuSideSaveFailed = false;
+            const auto selectedSide = menuSide.side();
+            if (ui::BeginCombo(
+                    "Browser position", selectedSide == runtime::MenuSide::left ? tr("Left") : tr("Right"))) {
+                for (const auto side : {runtime::MenuSide::left, runtime::MenuSide::right}) {
+                    const char* label = side == runtime::MenuSide::left ? "Left" : "Right";
+                    const bool selected = side == selectedSide;
+                    if (ui::Selectable(label, selected)) {
+                        menuSideSaveFailed = !menuSide.select(side);
+                    }
+                    if (selected) ImGuiMCP::SetItemDefaultFocus();
+                }
+                ImGuiMCP::EndCombo();
+            }
+            if (menuSideSaveFailed) {
+                ui::TextUnformatted(tr("Could not save the browser position."));
+            }
+            if (livePreview) {
+                static bool livePreviewSaveFailed = false;
+                bool enabled = livePreview->enabled();
+                if (ui::Checkbox("Live Preview", &enabled)) {
+                    livePreviewSaveFailed = !livePreview->select(enabled);
+                    if (!livePreviewSaveFailed && slotRuntime) {
+                        slotRuntime->setCatalogPreviewEnabled(enabled);
+                        if (!enabled &&
+                            (slotRuntime->catalogPreviewActive() ||
+                                slotRuntime->catalogPreviewStarting())) {
+                            (void)slotRuntime->closeCatalogPreview(false);
+                        }
+                    }
+                }
+                if (slotRuntime) slotRuntime->setCatalogPreviewEnabled(livePreview->enabled());
+                if (livePreviewSaveFailed) {
+                    ui::TextUnformatted(tr("Could not save the live preview setting."));
+                }
+            }
+            if (tattoosPerRow) {
+                static bool tattoosPerRowSaveFailed = false;
+                int count = static_cast<int>(tattoosPerRow->count());
+                ImGuiMCP::BeginDisabled(cacheOpsBusy);
+                if (ui::SliderInt(
+                        "Tattoos per row",
+                        &count,
+                        static_cast<int>(runtime::TattoosPerRowSetting::minimumCount),
+                        static_cast<int>(runtime::TattoosPerRowSetting::maximumCount))) {
+                    tattoosPerRowSaveFailed =
+                        !tattoosPerRow->select(static_cast<std::uint32_t>(count));
+                }
+                ImGuiMCP::EndDisabled();
+                if (tattoosPerRowSaveFailed) {
+                    ui::TextUnformatted(tr("Could not save the tattoos per row setting."));
+                }
+            }
+            if (thumbnailTier) {
+                static bool thumbnailTierSaveFailed = false;
+                static std::string selectedTierLabel;
+                if (thumbnailTier->automatic()) selectedTierLabel = tr("Automatic");
+                else selectedTierLabel = std::to_string(*thumbnailTier->manualTier());
+                ImGuiMCP::BeginDisabled(cacheOpsBusy);
+                if (ui::BeginCombo("Thumbnail size", selectedTierLabel.c_str())) {
+                    const bool automaticSelected = thumbnailTier->automatic();
+                    if (ui::Selectable("Automatic", automaticSelected)) {
+                        thumbnailTierSaveFailed = !thumbnailTier->selectAutomatic();
+                    }
+                    if (automaticSelected) ImGuiMCP::SetItemDefaultFocus();
+                    for (const auto tier : runtime::ThumbnailTierPolicy::tiers) {
+                        const auto label = std::to_string(tier);
+                        const bool selected = thumbnailTier->manualTier() == tier;
+                        if (ImGuiMCP::Selectable(label.c_str(), selected)) {
+                            thumbnailTierSaveFailed = !thumbnailTier->selectManual(tier);
+                        }
+                        if (selected) ImGuiMCP::SetItemDefaultFocus();
+                    }
+                    ImGuiMCP::EndCombo();
+                }
+                ImGuiMCP::EndDisabled();
+                if (thumbnailTierSaveFailed) {
+                    ui::TextUnformatted(tr("Could not save the thumbnail size setting."));
+                }
+            }
+            ImGuiMCP::Spacing();
+            ui::SeparatorText("Initial Camera Framing");
+            static bool cameraOffsetSaveFailed = false;
+            for (const auto side : {runtime::MenuSide::left, runtime::MenuSide::right}) {
+                float offset = menuSide.initialCameraOffset(side);
+                const char* label = side == runtime::MenuSide::left
+                    ? "Opening frame X offset (Left)"
+                    : "Opening frame X offset (Right)";
+                if (ui::SliderFloat(label, &offset, -0.15F, 0.15F, "%.2f")) {
+                    cameraOffsetSaveFailed = !menuSide.setInitialCameraOffset(side, offset);
+                }
+            }
+            if (cameraOffsetSaveFailed) {
+                ui::TextUnformatted(tr("Could not save the initial camera position."));
+            }
+            static bool cameraPanSaveFailed = false;
+            for (const auto side : {runtime::MenuSide::left, runtime::MenuSide::right}) {
+                auto pan = menuSide.initialCameraPan(side);
+                const char* xLabel = side == runtime::MenuSide::left
+                    ? "Initial Pan X (Left)" : "Initial Pan X (Right)";
+                const char* yLabel = side == runtime::MenuSide::left
+                    ? "Initial Pan Y (Left)" : "Initial Pan Y (Right)";
+                bool changed = ui::InputFloat(xLabel, &pan.x, 0.0F, 0.0F, "%.1f");
+                changed = ui::InputFloat(yLabel, &pan.y, 0.0F, 0.0F, "%.1f") || changed;
+                if (changed) cameraPanSaveFailed = !menuSide.setInitialCameraPan(side, pan);
+            }
+            if (cameraPanSaveFailed) {
+                ui::TextUnformatted(tr("Could not save the initial camera Pan."));
+            }
+            if (clearSavedCameraViews) {
+                static std::optional<bool> savedCameraViewsCleared;
+                if (ui::Button("Reset saved Player views"))
+                    savedCameraViewsCleared = clearSavedCameraViews();
+                if (savedCameraViewsCleared.has_value()) {
+                    ui::TextUnformatted(tr(*savedCameraViewsCleared
+                        ? "Saved Player views cleared. Initial framing applies next opening."
+                        : "Unable to clear saved Player views."));
+                }
+            }
+            ImGuiMCP::EndTabItem();
+        }
+
+        if (ui::BeginTabItem("Thumbnails & Cache")) {
+            ui::TextWrapped(
+                "Thumbnail size follows the game resolution and tattoos per row. Choose Automatic, or pick a size from 64 to 512 in 64-pixel steps. Disk cache limit is automatic up to 1024 MiB, or set manually up to 4096 MiB. Use Build Thumbnail Cache to rebuild; Cancel stops an in-progress build so you can change size; Clear Thumbnail Cache resets files.");
+            ImGuiMCP::Spacing();
+            const auto appliedLimit = thumbnails.diskCacheLimitMiB();
+            static bool cacheLimitSaveFailed = false;
+            static std::string cacheLimitLabel;
+            if (cacheSetting.automatic()) {
+                cacheLimitLabel = std::string(tr("Automatic")) + " (" +
+                    std::to_string(appliedLimit) + " MiB)";
+            } else {
+                cacheLimitLabel = std::to_string(cacheSetting.limitMiB()) + " MiB";
+            }
+            auto applyManualDiskLimit = [&](std::uint32_t limit) {
+                if (!cacheSetting.select(limit)) {
+                    cacheLimitSaveFailed = true;
+                    return;
+                }
+                cacheLimitSaveFailed = false;
+                (void)thumbnails.requestDiskCacheLimit(limit, {});
+            };
+            auto applyAutomaticDiskLimit = [&] {
+                if (!cacheSetting.selectAutomatic()) {
+                    cacheLimitSaveFailed = true;
+                    return;
+                }
+                cacheLimitSaveFailed = false;
+                if (const auto* viewport = ImGuiMCP::GetMainViewport()) {
+                    const auto panel = calculateFoundationLayout(
+                        {viewport->Pos.x, viewport->Pos.y},
+                        {viewport->Size.x, viewport->Size.y},
+                        menuSide.side());
+                    const auto textureCount = refreshTextureCount();
+                    (void)resolveAndApplyThumbnailTier(
+                        thumbnails, &cacheSetting, thumbnailTier, tattoosPerRow, textureCount,
+                        panel.size.width, panel.size.height);
+                }
+            };
+            ImGuiMCP::BeginDisabled(cacheOpsBusy);
+            if (ui::BeginCombo("Thumbnail disk cache limit", cacheLimitLabel.c_str())) {
+                const bool automaticSelected = cacheSetting.automatic();
+                if (ui::Selectable("Automatic", automaticSelected)) {
+                    applyAutomaticDiskLimit();
+                }
+                if (automaticSelected) ImGuiMCP::SetItemDefaultFocus();
+                for (const auto limit : runtime::ThumbnailCacheSetting::limitsMiB) {
+                    const auto label = std::to_string(limit) + " MiB";
+                    const bool selected = cacheSetting.manualLimitMiB() == limit;
+                    if (ImGuiMCP::Selectable(label.c_str(), selected)) {
+                        applyManualDiskLimit(limit);
+                    }
+                    if (selected) ImGuiMCP::SetItemDefaultFocus();
+                }
+                for (std::uint32_t limit = 1024U + 128U;
+                     limit <= runtime::ThumbnailCacheSetting::maximumManualLimitMiB;
+                     limit += 128U) {
+                    const auto label = std::to_string(limit) + " MiB";
+                    const bool selected = cacheSetting.manualLimitMiB() == limit;
+                    if (ImGuiMCP::Selectable(label.c_str(), selected)) {
+                        applyManualDiskLimit(limit);
+                    }
+                    if (selected) ImGuiMCP::SetItemDefaultFocus();
+                }
+                ImGuiMCP::EndCombo();
+            }
+            ImGuiMCP::EndDisabled();
+            if (cacheLimitSaveFailed) {
+                ui::TextUnformatted(tr("Could not save the disk cache limit."));
+            }
+            if (limitState == ThumbnailCacheClearState::pending)
+                ui::TextUnformatted(tr("Applying thumbnail disk cache limit..."));
+            else if (limitState == ThumbnailCacheClearState::failed)
+                ui::TextUnformatted(tr("Could not apply or save the disk cache limit."));
+            static bool cacheBuildUnavailable = false;
+            if (!cacheOpsBusy && ui::Button("Build Thumbnail Cache")) {
+                auto paths = catalog.diskCacheBuildPaths();
+                cachedTextureCount = paths.size();
+                textureCountKnown = true;
+                cacheBuildUnavailable = paths.empty();
+                if (!cacheBuildUnavailable) {
+                    thumbnails.startDiskCacheBuild(std::move(paths));
+                    buildStatus = thumbnails.diskCacheBuildStatus();
+                }
+            }
+            if (buildStatus.active) {
+                ui::Text("Building Thumbnail Cache: %zu / %zu", buildStatus.completed,
+                    buildStatus.total);
+                ui::TextUnformatted(tr("Please keep this menu open until the build is complete."));
+                if (ui::Button("Cancel Thumbnail Cache Build")) {
+                    thumbnails.cancelDiskCacheBuild();
+                    buildStatus = thumbnails.diskCacheBuildStatus();
+                }
+            } else if (buildStatus.cancelled) {
+                ui::Text("Thumbnail Cache build cancelled: %zu / %zu",
+                    buildStatus.completed, buildStatus.total);
+                ui::TextUnformatted(tr("Size and cache controls are unlocked. Build again after changing settings."));
+            } else if (buildStatus.total > 0) {
+                if (buildStatus.failed == 0)
+                    ui::TextUnformatted(tr("Thumbnail Cache ready. You can open the Tattoo Browser."));
+                else
+                    ui::Text("Thumbnail Cache build complete: %zu / %zu (%zu failed)",
+                        buildStatus.completed, buildStatus.total, buildStatus.failed);
+            }
+            if (cacheBuildUnavailable)
+                ui::TextUnformatted(tr("No tattoo textures found. Thumbnail Cache was not built."));
+            ui::Text("Thumbnail Cache: %.1f / %u MiB used",
+                static_cast<double>(thumbnails.diskCacheBytes()) / (1024.0 * 1024.0),
+                thumbnails.diskCacheLimitMiB());
+            const bool opsBusyAfterBuild = buildStatus.active ||
+                clearState == ThumbnailCacheClearState::pending ||
+                limitState == ThumbnailCacheClearState::pending;
+            if (!opsBusyAfterBuild && ui::Button("Clear Thumbnail Cache"))
+                ui::OpenPopup("Clear Thumbnail Cache?");
+            if (ui::IsPopupOpen("Clear Thumbnail Cache?")) {
+                const auto* modalViewport = ImGuiMCP::GetMainViewport();
+                const auto modalLayout = modalViewport
+                    ? calculateConfirmationModalLayout(
+                          {modalViewport->Pos.x, modalViewport->Pos.y},
+                          {modalViewport->Size.x, modalViewport->Size.y})
+                    : calculateConfirmationModalLayout({0.0F, 0.0F}, {1920.0F, 1080.0F});
+                if (modalViewport) {
+                    ImGuiMCP::SetNextWindowPos(
+                        {modalLayout.center.x, modalLayout.center.y},
+                        ImGuiMCP::ImGuiCond_Appearing,
+                        {0.5F, 0.5F});
+                }
+                ImGuiMCP::SetNextWindowSizeConstraints(
+                    {modalLayout.minWidth, 0.0F},
+                    {modalLayout.maxWidth, modalLayout.maxHeight});
+                if (ui::BeginPopupModal("Clear Thumbnail Cache?", nullptr,
+                        ImGuiMCP::ImGuiWindowFlags_AlwaysAutoResize |
+                        ImGuiMCP::ImGuiWindowFlags_NoSavedSettings)) {
+                    ImGuiMCP::PushTextWrapPos(modalLayout.wrapWidth);
+                    ui::TextUnformatted(tr(
+                        "Remove all cached thumbnail files from disk and clear in-memory thumbnails? Source tattoos are not deleted."));
+                    ImGuiMCP::PopTextWrapPos();
+                    ImGuiMCP::Spacing();
+                    if (ui::Button("Clear Cache")) {
+                        if (!thumbnails.requestDiskCacheClear())
+                            clearState = ThumbnailCacheClearState::failed;
+                        else
+                            clearState = thumbnails.diskCacheClearState();
+                        ImGuiMCP::CloseCurrentPopup();
+                    }
+                    ImGuiMCP::SameLine();
+                    if (ui::Button("Keep Cache")) ImGuiMCP::CloseCurrentPopup();
+                    ImGuiMCP::EndPopup();
+                }
+            }
+            if (clearState == ThumbnailCacheClearState::pending)
+                ui::TextUnformatted(tr("Clearing thumbnail cache..."));
+            else if (clearState == ThumbnailCacheClearState::failed)
+                ui::TextUnformatted(tr("Could not clear the thumbnail cache."));
+            else if (clearState == ThumbnailCacheClearState::succeeded)
+                ui::TextUnformatted(tr("Thumbnail cache cleared."));
+            ImGuiMCP::EndTabItem();
+        }
+
+        if (ui::BeginTabItem("Tools & Status")) {
+            if (keybindBridge) {
+                ui::SeparatorText("Keybind Scanner");
+                const auto backendLine = std::format("{}", tr(hotkeyBanner.backendKey.c_str()));
+                ui::TextUnformatted(backendLine.c_str());
+                const auto bindingsLine = translatedFormat(
+                    "Scanned bindings: {}", conflictSnapshot.totalBindings);
+                ui::TextUnformatted(bindingsLine.c_str());
+                ImGuiMCP::BeginDisabled(!hotkeyBanner.canRescan);
+                if (ui::Button("Rescan")) {
+                    keybindBridge->requestRescanAsync(hotkey.key());
+                }
+                ImGuiMCP::EndDisabled();
+                ImGuiMCP::Spacing();
+            }
+
+            if (assetAudit) {
+                ui::SeparatorText("Tattoo Pack Verification");
         if (ui::Button("Verify Tattoo Packs (JSON & DDS)")) {
             catalog.refresh();
             const auto currentAudit = assetAudit->snapshot();
@@ -4143,7 +4599,21 @@ bool OfficialMenuFrameworkAdapter::renderLauncher(
             }
         }
     }
+            ImGuiMCP::EndTabItem();
+        }
+        ImGuiMCP::EndTabBar();
+    }
 
+    if (hotkeyController.visualKeyboardOpen()) {
+        renderVisualKeyboardModal(
+            hotkeyController, conflictSnapshot, hotkey.key(), evaluateCandidate, commitHotkey);
+    } else if (hotkeyController.conflictGuardOpen()) {
+        renderConflictGuardModal(hotkeyController, commitHotkey);
+    }
+
+    ImGuiMCP::Spacing();
+    ImGuiMCP::Separator();
+    ImGuiMCP::Spacing();
     return !buildStatus.active && clearState != ThumbnailCacheClearState::pending &&
         limitState != ThumbnailCacheClearState::pending && ui::Button("Open Tattoo Browser");
 }
