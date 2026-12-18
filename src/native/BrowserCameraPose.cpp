@@ -50,6 +50,18 @@ std::optional<CameraVector> resolveBrowserCameraFocus(
     switch (focus) {
     case BrowserCameraFocus::face: bone = validBone(g.head); break;
     case BrowserCameraFocus::body: bone = validBone(g.torso); break;
+    case BrowserCameraFocus::chest:
+        bone = validBone(g.chest);
+        if (!bone) bone = validBone(g.torso);
+        break;
+    case BrowserCameraFocus::belly:
+        bone = validBone(g.belly);
+        if (!bone) {
+            const auto upper = validBone(g.chest) ? validBone(g.chest) : validBone(g.torso);
+            bone = midpoint(upper, g.pelvis);
+        }
+        break;
+    case BrowserCameraFocus::hip: bone = validBone(g.pelvis); break;
     case BrowserCameraFocus::hands: bone = midpoint(g.leftHand, g.rightHand); break;
     case BrowserCameraFocus::feet: bone = midpoint(g.leftFoot, g.rightFoot); break;
     case BrowserCameraFocus::wholeBody:
@@ -63,6 +75,9 @@ std::optional<CameraVector> resolveBrowserCameraFocus(
         return std::nullopt;
     auto result = *g.boundsCenter;
     if (focus == BrowserCameraFocus::face) result[2] += g.boundsRadius * 0.7F;
+    if (focus == BrowserCameraFocus::chest) result[2] += g.boundsRadius * 0.25F;
+    if (focus == BrowserCameraFocus::belly) result[2] += g.boundsRadius * 0.05F;
+    if (focus == BrowserCameraFocus::hip) result[2] -= g.boundsRadius * 0.15F;
     if (focus == BrowserCameraFocus::feet) result[2] -= g.boundsRadius * 0.8F;
     return result;
 }
@@ -150,6 +165,11 @@ void applyBrowserCameraMotion(BrowserCameraView& v, CameraVector& focus,
         std::clamp(v.pitch + std::clamp(m.orbitY, -80.0F, 80.0F)*0.003F, -1.4F, 1.4F);
     const float pitchDelta = pitch - v.pitch;
     CameraVector offset{v.position[0]-focus[0],v.position[1]-focus[1],v.position[2]-focus[2]};
+    if (m.flip180) {
+        offset[0] = -offset[0];
+        offset[1] = -offset[1];
+        v.yaw = std::remainder(v.yaw + 3.141592654F, 6.283185307F);
+    }
     if (yawDelta != 0) {
         const float c = std::cos(yawDelta), s = std::sin(yawDelta);
         offset = {offset[0]*c + offset[1]*s, -offset[0]*s + offset[1]*c, offset[2]};

@@ -23,6 +23,8 @@ public:
     [[nodiscard]] bool setInitialCameraOffset(MenuSide side, float offset);
     [[nodiscard]] CameraPanSetting initialCameraPan(MenuSide side) const noexcept;
     [[nodiscard]] bool setInitialCameraPan(MenuSide side, CameraPanSetting pan);
+    [[nodiscard]] bool rememberCameraView() const noexcept;
+    [[nodiscard]] bool setRememberCameraView(bool enabled);
 
 private:
     std::shared_ptr<PluginConfigFile> m_config;
@@ -30,6 +32,7 @@ private:
     float m_initialCameraOffsetLeft{};
     float m_initialCameraOffsetRight{};
     CameraPanSetting m_initialCameraPanLeft{}, m_initialCameraPanRight{};
+    bool m_rememberCameraView{true};
 };
 
 }  // namespace stui::runtime

@@ -37,7 +37,7 @@ public:
     }
 
     void write(std::string_view relPath, std::string_view content) const {
-        const auto full = root_ / relPath;
+        const auto full = root_ / keybind::scanners::pathFromUtf8(relPath);
         std::filesystem::create_directories(full.parent_path());
         std::ofstream out(full, std::ios::binary);
         out.write(content.data(), static_cast<std::streamsize>(content.size()));
@@ -207,6 +207,8 @@ void testTier2AutoUpgradeAndRegistration() {
     const auto snap = bridge.runScanSynchronously(65u);
     expect(snap.backend == stui::integrations::ScannerBackendMode::Tier2Linked,
         "Expected Tier2Linked backend after scan");
+    expect(snap.totalBindings > 0,
+        "Tier 2 snapshot must count bindings from keyboardMap");
 
     // Registry now contains SlaveTats UI on F7 (65) AND ClassicMcmMod on F10 (68)
     expect(registry.snapshot().size() == 2u,
@@ -225,11 +227,57 @@ void testTier2AutoUpgradeAndRegistration() {
     g_mockServer = nullptr;
 }
 
+void testUnicodePathsAndScanErrorCallback() {
+    TempSkyrimFixture fx;
+    fx.write("Data/SKSE/Plugins/Wheeler.dll", "stub");
+    fx.write("Data/SKSE/Plugins/Wheeler.ini", "[Controls]\nOpenKey = 66\n");
+    fx.write("Data/SKSE/Plugins/[\xE3\x83\x9D\xE3\x83\xBC\xE3\x82\xBA] Lotus/LotusPoser.json",
+             R"({"toggleKey": "F8"})");
+    fx.write("Data/SKSE/Plugins/\xEB\xA7\x90\xED\x92\x8D\xEC\x84\xA0\xEB\xAA\xA8\xEB\x93\x9C" "2/EquipBubbles.json",
+             R"({"openKey": 67})");
+    fx.write("Data/MCM/Config/\xE3\x83\x86\xE3\x82\xB9\xE3\x83\x88Mod/config.json",
+             R"({"modName": "TestMod", "displayName": "TestMod", "content": []})");
+
+    std::string recordedError;
+    stui::integrations::KeybindBridgeDependencies deps;
+    deps.makePassiveEnv = [&fx]() {
+        keybind::scanners::PassiveScanEnvironment env;
+        env.gameRootDir = fx.root();
+        env.dataDir = fx.root() / "Data";
+        return env;
+    };
+    deps.onScanError = [&](std::string_view msg) { recordedError = std::string(msg); };
+
+    stui::integrations::KeybindConflictBridge bridge(std::move(deps));
+    const auto okSnap = bridge.runScanSynchronously(65u);
+    expect(okSnap.scanState == stui::integrations::ScanLifecycleState::Ready,
+        "Unicode paths under Data must not fail passive scan");
+    expect(okSnap.lastError.empty(), "Successful scan must leave lastError empty");
+    expect(recordedError.empty(), "onScanError must not run on successful scan");
+
+    std::string thrownError;
+    stui::integrations::KeybindBridgeDependencies failDeps;
+    failDeps.makePassiveEnv = []() -> keybind::scanners::PassiveScanEnvironment {
+        throw std::runtime_error("simulated scanner failure");
+    };
+    failDeps.onScanError = [&](std::string_view msg) { thrownError = std::string(msg); };
+
+    stui::integrations::KeybindConflictBridge failBridge(std::move(failDeps));
+    const auto failSnap = failBridge.runScanSynchronously(65u);
+    expect(failSnap.scanState == stui::integrations::ScanLifecycleState::Failed,
+        "Throwing passive env must transition scanState to Failed");
+    expect(failSnap.lastError == "simulated scanner failure",
+        "Failed snapshot must capture exception message");
+    expect(thrownError == "simulated scanner failure",
+        "onScanError callback must receive exception message");
+}
+
 }  // namespace
 
 int main() {
     testTier1EmbeddedScanAndSelfExclusion();
     testTier2AutoUpgradeAndRegistration();
+    testUnicodePathsAndScanErrorCallback();
     std::cout << "PASS HotkeyConflictBridgeTests\n";
     return 0;
 }

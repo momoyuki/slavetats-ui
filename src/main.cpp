@@ -438,6 +438,7 @@ std::shared_ptr<native::BrowserCameraPreferenceStore> g_browserCameraPreferences
 SKSEMenuFramework::Model::InputEvent* g_hotkeyInputEvent{};
 SKSEMenuFramework::Model::Event* g_menuLifecycleEvent{};
 native::HotkeyCaptureSession g_hotkeyCaptureSession;
+std::atomic<bool> g_smoothCamReady{false};
 
 }  // namespace
 
@@ -513,6 +514,7 @@ static void onSKSEMessage(SKSE::MessagingInterface::Message* msg) {
                 messaging, [](void* instance, SmoothCamAPI::InterfaceVersion version) {
                     g_browserCameraPort.setSmoothCamInterface(
                         instance, static_cast<int>(version) + 1);
+                    g_smoothCamReady.store(instance != nullptr, std::memory_order_release);
                     logger::info("SlaveTatsUI: SmoothCam camera interface V{} available",
                         static_cast<int>(version) + 1);
                 });
@@ -983,6 +985,9 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse) {
         integrations::KeybindBridgeDependencies{
             .makePassiveEnv = [] { return integrations::makeSkyrimPassiveScanEnvironment(); },
             .scanVanillaControls = [] { return integrations::scanSkyrimControlMap(); },
+            .onScanError = [](std::string_view message) {
+                logger::warn("SlaveTatsUI [Keybind] passive scan failed: {}", message);
+            },
         });
     g_keybindConflictBridge->notifyHotkeyChanged(g_hotkeyBinding->key());
     g_thumbnailCacheSetting = std::make_unique<runtime::ThumbnailCacheSetting>(g_pluginConfig);
@@ -1012,6 +1017,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse) {
     if (!g_menuSideSetting->load()) {
         logger::warn("SlaveTatsUI: failed to load browser position; defaulting to left");
     }
+    g_browserCameraPort.setRememberCameraViewEnabled(g_menuSideSetting->rememberCameraView());
     if (g_pluginConfig) {
         g_favoriteStore = std::make_unique<runtime::FavoriteStore>(g_pluginConfig);
         const auto favorites = g_favoriteStore->load();
@@ -1138,6 +1144,17 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse) {
             g_thumbnailCacheSetting.get(),
             g_reactiveCoordinator.get());
     }, [] {
+        if (g_menuSideSetting) {
+            g_browserCameraPort.setRememberCameraViewEnabled(
+                g_menuSideSetting->rememberCameraView());
+        }
+        const native::LauncherIntegrationStatus integrationStatus{
+            .skeeOverrideReady = g_externalProbeInterface != nullptr,
+            .smoothCamReady = g_smoothCamReady.load(std::memory_order_acquire),
+            .sloArousedReady = g_sloArousedProvider.isAvailable(),
+            .keybindInspectorLinked =
+                g_keybindConflictBridge && g_keybindConflictBridge->isTier2Linked(),
+        };
         return native::OfficialMenuFrameworkAdapter::renderLauncher(
             *g_hotkeyBinding, *g_menuSideSetting, *g_thumbnailCacheSetting, *g_nativeThumbnailRuntime,
             g_nativeCatalogBrowser, [] {
@@ -1151,7 +1168,8 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse) {
             &g_nativeSlotWorkflowRuntime,
             g_nativeAssetAuditRuntime.get(),
             g_keybindConflictBridge.get(),
-            &g_hotkeyCaptureSession);
+            &g_hotkeyCaptureSession,
+            &integrationStatus);
     });
     nativeMenu.setOpenGuard([] {
         auto* ui = RE::UI::GetSingleton();
@@ -1160,6 +1178,10 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse) {
             !ui->IsMenuOpen(RE::RaceSexMenu::MENU_NAME);
     });
     nativeMenu.setOpenCallback([] {
+        if (g_menuSideSetting) {
+            g_browserCameraPort.setRememberCameraViewEnabled(
+                g_menuSideSetting->rememberCameraView());
+        }
         g_nativeSlotWorkflow.resetSession();
         g_browserCameraCoordinator.setOpen(true);
         if (g_reactiveCoordinator) g_reactiveCoordinator->requestArousalRefresh();

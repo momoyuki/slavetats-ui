@@ -365,3 +365,19 @@ Menu-only or possible overlap	仅限菜单内或可能冲突
 Used by another mod	已被其他模组占用
 Vanilla control or conflict detected	原版控制键或检测到冲突
 ... and %zu more	... 另有 %zu 项
+Camera	镜头
+Remember last camera view	记住上次镜头视角
+Could not save the camera view memory setting.	无法保存镜头记忆设置。
+Advanced Initial Framing	高级初始构图设置
+Integrations Status	集成状态
+SKEE / RaceMenu Override	SKEE / RaceMenu Override
+SmoothCam	SmoothCam
+SLO Aroused NG	SLO Aroused NG
+KeybindInspector	KeybindInspector
+Detected	已检测到
+Not detected	未检测到
+All	全身
+Chest	胸部
+Belly	腹部
+Hip	臀部 / 胯部
+Flip 180	旋转 180°

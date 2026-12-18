@@ -7,6 +7,7 @@
 #include <SKSE/SKSE.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <mutex>
 
@@ -42,6 +43,9 @@ BrowserCameraLandmarks captureLandmarks(RE::Actor* actor) {
     };
     result.head=bone("NPC Head [Head]");
     result.torso=bone("NPC Spine2 [Spn2]");
+    result.chest=result.torso;
+    result.belly=bone("NPC Spine1 [Spn1]");
+    result.pelvis=bone("NPC Pelvis [Pelv]");
     result.leftHand=bone("NPC L Hand [LHnd]");
     result.rightHand=bone("NPC R Hand [RHnd]");
     result.leftFoot=bone("NPC L Foot [Lft ]");
@@ -76,6 +80,7 @@ struct SkyrimBrowserCameraPort::Impl {
     std::uint64_t preferenceGeneration{};
     bool suppressCapture{};
     bool recalledOpening{};
+    std::atomic<bool> rememberCameraView{true};
 };
 
 SkyrimBrowserCameraPort::SkyrimBrowserCameraPort() : m_impl(std::make_unique<Impl>()) {}
@@ -83,6 +88,9 @@ SkyrimBrowserCameraPort::~SkyrimBrowserCameraPort() = default;
 
 void SkyrimBrowserCameraPort::setPreferenceStore(std::shared_ptr<BrowserCameraPreferenceStore> store) {
     m_impl->preferences=std::move(store);
+}
+void SkyrimBrowserCameraPort::setRememberCameraViewEnabled(bool enabled) noexcept {
+    m_impl->rememberCameraView.store(enabled, std::memory_order_release);
 }
 void SkyrimBrowserCameraPort::discard() {
     m_impl->suppressCapture=true;
@@ -177,20 +185,22 @@ bool SkyrimBrowserCameraPort::begin(std::uint32_t formId, bool menuOnRight) {
     m_impl->pivot=*focus;
     m_impl->baseFocus=*focus;
     m_impl->recalledOpening=false;
-    if (const auto* actorRoot=actor->Get3D()) {
-        const auto p=actorRoot->world.translate;
-        std::optional<BrowserCameraRecalledView> recalled;
-        if (m_impl->preferences) {
-            m_impl->preferenceGeneration=m_impl->preferences->generation();
-            if (const auto pose=m_impl->preferences->pose(menuOnRight))
-                recalled=restoreBrowserCameraRelativePose(*pose,{p.x,p.y,p.z});
-        } else {
-            recalled=m_impl->recall.recall(menuOnRight,{p.x,p.y,p.z});
-        }
-        if (recalled) {
-            m_impl->view=recalled->view;
-            m_impl->pivot=recalled->pivot;
-            m_impl->recalledOpening=true;
+    if (m_impl->rememberCameraView.load(std::memory_order_acquire)) {
+        if (const auto* actorRoot=actor->Get3D()) {
+            const auto p=actorRoot->world.translate;
+            std::optional<BrowserCameraRecalledView> recalled;
+            if (m_impl->preferences) {
+                m_impl->preferenceGeneration=m_impl->preferences->generation();
+                if (const auto pose=m_impl->preferences->pose(menuOnRight))
+                    recalled=restoreBrowserCameraRelativePose(*pose,{p.x,p.y,p.z});
+            } else {
+                recalled=m_impl->recall.recall(menuOnRight,{p.x,p.y,p.z});
+            }
+            if (recalled) {
+                m_impl->view=recalled->view;
+                m_impl->pivot=recalled->pivot;
+                m_impl->recalledOpening=true;
+            }
         }
     }
     if (!m_impl->opening || m_impl->openingFormId != formId) {
@@ -315,7 +325,9 @@ void SkyrimBrowserCameraPort::restore() {
         camera->cameraRoot==m_impl->root &&
         RE::Main::WorldRootCamera()==m_impl->rendered.get() &&
         camera->cameraTarget==m_impl->previousTarget;
-    if (!m_impl->suppressCapture && owns && m_impl->formId == 0x14 && isTargetLoaded(m_impl->formId)) {
+    if (!m_impl->suppressCapture && owns && m_impl->formId == 0x14 &&
+        isTargetLoaded(m_impl->formId) &&
+        m_impl->rememberCameraView.load(std::memory_order_acquire)) {
         if (auto* actor=RE::TESForm::LookupByID<RE::Actor>(m_impl->formId)) {
             if (const auto* actorRoot=actor->Get3D()) {
                 const auto p=actorRoot->world.translate;

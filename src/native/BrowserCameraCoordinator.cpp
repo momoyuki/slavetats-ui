@@ -64,6 +64,9 @@ void BrowserCameraCoordinator::control(const BrowserCameraMotion& motion) {
             m_pending.zoom = std::clamp(m_pending.zoom + motion.zoom, -3.0F, 3.0F);
             m_pending.panX = std::clamp(m_pending.panX + motion.panX, -80.0F, 80.0F);
             m_pending.panY = std::clamp(m_pending.panY + motion.panY, -80.0F, 80.0F);
+            if (motion.flip180) {
+                m_pending.flip180 = !m_pending.flip180;
+            }
         }
         if (motion.reset) m_pending.reset = true;
         if (motion.focus != BrowserCameraFocus::none) m_pending.focus = motion.focus;

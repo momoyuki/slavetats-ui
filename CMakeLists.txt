@@ -43,7 +43,7 @@ set(KEYBIND_INSPECTOR_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(
     keybind_inspector
     GIT_REPOSITORY https://github.com/momoyuki/keybind-inspector-skse.git
-    GIT_TAG a68e4ee9165b57008b9a0b0c3dc3460981c7b191
+    GIT_TAG 103d48175ac18865bfcb9c464a72d8c410681287
 )
 FetchContent_MakeAvailable(keybind_inspector)
 

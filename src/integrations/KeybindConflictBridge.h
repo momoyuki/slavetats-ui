@@ -12,6 +12,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -64,6 +65,7 @@ struct HotkeyConflictSnapshot {
 struct KeybindBridgeDependencies {
     std::function<keybind::scanners::PassiveScanEnvironment()> makePassiveEnv;
     std::function<std::vector<keybind::KeyBindingEntry>()> scanVanillaControls;
+    std::function<void(std::string_view)> onScanError;
     std::string selfModName{"SlaveTats UI"};
     std::string selfBindingId{"slavetats-ui:open-browser"};
     std::string selfActionName{"Open Tattoo Browser"};
