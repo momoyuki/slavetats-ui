@@ -17,6 +17,8 @@
 #include "native/NativeAssetAuditRuntime.h"
 #include "native/OfficialMenuFrameworkAdapter.h"
 #include "integrations/SLOArousedProvider.h"
+#include "integrations/KeybindConflictBridge.h"
+#include "integrations/SkyrimKeybindRuntime.h"
 #include "reactive/ReactiveTattooCoordinator.h"
 #include "runtime/ApplicationRuntime.h"
 #include "runtime/SlaveTatsNgInterface.h"
@@ -76,6 +78,7 @@ std::unique_ptr<runtime::RecentTattooStore> g_recentTattooStore;
 std::unique_ptr<runtime::AppearancePresetStore> g_appearancePresetStore;
 std::unique_ptr<runtime::TattooLoadoutStore> g_tattooLoadoutStore;
 integrations::SkyrimSloArousedProvider g_sloArousedProvider;
+std::unique_ptr<integrations::KeybindConflictBridge> g_keybindConflictBridge;
 std::unique_ptr<reactive::ReactiveTattooCoordinator> g_reactiveCoordinator;
 std::atomic_bool g_reactiveEditOrPreviewPaused{};
 constexpr std::uint32_t kCoSaveUniqueId = 0x53545549u;            // 'STUI'
@@ -548,6 +551,20 @@ static void onSKSEMessage(SKSE::MessagingInterface::Message* msg) {
             } else {
                 logger::info("SlaveTatsUI [Reactive] SLO Aroused NG not detected (optional)");
             }
+            if (g_keybindConflictBridge) {
+                if (auto* kbiApi = integrations::probeKeybindInspectorApi(messaging);
+                    kbiApi && g_keybindConflictBridge->attachExternalApi(kbiApi)) {
+                    logger::info(
+                        "SlaveTatsUI [Keybind] linked KeybindInspector API v{} (Tier 2)",
+                        kbiApi->version);
+                    if (g_hotkeyBinding) {
+                        g_keybindConflictBridge->notifyHotkeyChanged(g_hotkeyBinding->key());
+                    }
+                } else {
+                    logger::info(
+                        "SlaveTatsUI [Keybind] KeybindInspector not detected; using embedded Tier 1 passive scanner");
+                }
+            }
             (void)SmoothCamAPI::RequestInterface(
                 messaging, SmoothCamAPI::InterfaceVersion::V3);
         }
@@ -951,6 +968,12 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse) {
     if (!g_hotkeyBinding->load()) {
         logger::warn("SlaveTatsUI: failed to load hotkey configuration; hotkey disabled");
     }
+    g_keybindConflictBridge = std::make_unique<integrations::KeybindConflictBridge>(
+        integrations::KeybindBridgeDependencies{
+            .makePassiveEnv = [] { return integrations::makeSkyrimPassiveScanEnvironment(); },
+            .scanVanillaControls = [] { return integrations::scanSkyrimControlMap(); },
+        });
+    g_keybindConflictBridge->notifyHotkeyChanged(g_hotkeyBinding->key());
     g_thumbnailCacheSetting = std::make_unique<runtime::ThumbnailCacheSetting>(g_pluginConfig);
     if (!g_thumbnailCacheSetting->load()) {
         logger::warn("SlaveTatsUI: invalid/unavailable thumbnail disk cache setting; using automatic");
