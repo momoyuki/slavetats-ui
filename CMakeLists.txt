@@ -36,6 +36,16 @@ list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
 
 include(GNUInstallDirs)
 include(CTest)
+include(FetchContent)
+
+set(KEYBIND_INSPECTOR_BUILD_PLUGIN OFF CACHE BOOL "" FORCE)
+set(KEYBIND_INSPECTOR_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(
+    keybind_inspector
+    GIT_REPOSITORY https://github.com/momoyuki/keybind-inspector-skse.git
+    GIT_TAG a68e4ee9165b57008b9a0b0c3dc3460981c7b191
+)
+FetchContent_MakeAvailable(keybind_inspector)
 
 add_library(SlaveTatsUILocalization STATIC src/localization/TranslationCatalog.cpp)
 target_include_directories(SlaveTatsUILocalization PUBLIC src)
@@ -95,6 +105,7 @@ endif()
 
 set(headers
     include/SKSEMenuFramework.h
+    include/KeybindInspectorAPI.h
     include/SmoothCamAPI.h
     include/FLICK/FUCK_API.h
     include/FLICK/imgui/imgui.h
@@ -126,6 +137,8 @@ set(headers
     src/native/CacheBuildPerfLog.h
     src/native/D3D11NativeThumbnailSource.h
     src/integrations/SLOArousedProvider.h
+    src/integrations/KeybindConflictBridge.h
+    src/integrations/SkyrimKeybindRuntime.h
     src/reactive/ReactiveTattooProfile.h
     src/reactive/ReactiveTattooEvaluator.h
     src/reactive/ReactiveSlotStore.h
@@ -192,6 +205,8 @@ set(sources
     src/native/NativeAssetAuditRuntime.cpp
     src/native/D3D11NativeThumbnailSource.cpp
     src/integrations/SLOArousedProvider.cpp
+    src/integrations/KeybindConflictBridge.cpp
+    src/integrations/SkyrimKeybindRuntime.cpp
     src/reactive/ReactiveTattooEvaluator.cpp
     src/reactive/ReactiveSlotStore.cpp
     src/reactive/ReactiveTattooCoordinator.cpp
@@ -255,6 +270,7 @@ target_link_libraries(${PROJECT_NAME}
     PRIVATE
     nlohmann_json::nlohmann_json
     SlaveTatsUILocalization
+    KeybindInspector::Core
     d3d11
     Microsoft::DirectXTex
 )
@@ -809,6 +825,17 @@ if(BUILD_TESTING)
     target_include_directories(D3D11TextureManagerTests PRIVATE src)
     target_link_libraries(D3D11TextureManagerTests PRIVATE Microsoft::DirectXTex d3d11)
     add_test(NAME D3D11TextureManagerTests COMMAND D3D11TextureManagerTests)
+
+    add_executable(HotkeyConflictBridgeTests
+        tests/integrations/HotkeyConflictBridgeTests.cpp
+        src/integrations/KeybindConflictBridge.cpp
+    )
+    target_include_directories(HotkeyConflictBridgeTests PRIVATE src include)
+    target_link_libraries(HotkeyConflictBridgeTests PRIVATE KeybindInspector::Core)
+    if(MSVC)
+        target_compile_options(HotkeyConflictBridgeTests PRIVATE /utf-8)
+    endif()
+    add_test(NAME HotkeyConflictBridgeTests COMMAND HotkeyConflictBridgeTests)
 
     add_executable(PerformanceBenchmarks
         tests/benchmarks/PerformanceBenchmarks.cpp

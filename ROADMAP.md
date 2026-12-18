@@ -29,6 +29,7 @@ Make day-to-day SlaveTats management fast and practical from a native in-game UI
 - **Bounded memory & fast thumbnails:** Zero-copy DDS decoding, bounded GPU cache released automatically on browser close and game load, automatic/manual `64–512` px thumbnail tiers, bounded disk cache with Build / Cancel / Clear controls, and `[MemoryStats]` telemetry.
 - **Asset verification:** In-game **Verify Tattoo Packs (JSON & DDS)** modal auditing loose and BSA-backed textures against pack JSONs and exporting `SlaveTatsUI-AssetAudit.txt`.
 - **Optional SLO Aroused NG Reactive Tattoos:** Dynamic binding to `SexlabArousedNG.dll` with per-slot Player reactive Color, Alpha, Glow, and optional hourly arousal gain persisted in SKSE Co-Save (`'STUI'` / `'REAC'`), using non-persistent SKEE scalar updates with 0% idle CPU when unused.
+- **Hotkey Conflict Detection Bridge:** Embedded zero-hook Tier 1 passive conflict scanner (`keybind-core` + `RE::ControlMap`) with automatic Tier 2 upgrade when `KeybindInspector.dll` (`'KBI1'` v1) is present, running off the render thread with `SlaveTatsUI.json` self-exclusion.
 - **Localization:** Runtime language switching (`en`, `zh-CN`, `ko`, `ja`) plus drop-in external `.tsv` catalogs without rebuilding.
 
 ## Candidate future work

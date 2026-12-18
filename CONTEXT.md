@@ -63,3 +63,7 @@ _Avoid_: Appearance preset, per-Actor savegame state
 **Reactive Tattoo Rule**:
 An optional, savegame-scoped per-slot Player rule stored in the SKSE co-save (`'STUI'` / `'REAC'`) and bound to an applied tattoo identity `(domain, section, name, texturePath)`. When SLO Aroused NG (`SexlabArousedNG.dll`) is installed, active rules drive non-persistent SKEE scalar shader overrides (Color, Alpha, Glow) and optional per-slot hourly arousal effects without modifying tattoo-pack JSONs or JContainers baselines. Rules detach automatically if the slot is cleared or replaced.
 _Avoid_: Static appearance override, pack metadata mutation
+
+**Hotkey Conflict Snapshot**:
+An immutable, copyable UI snapshot produced off the render thread by `KeybindConflictBridge`, summarizing whether the browser hotkey (or a candidate DXScanCode) collides with Skyrim controls (`RE::ControlMap`), passive mod configs (`keybind-core` Tier 1), or live `KeybindInspector.dll` (`'KBI1'` Tier 2) registries while excluding `SlaveTats UI` itself.
+_Avoid_: Synchronous render-thread file scan, self-conflict warning

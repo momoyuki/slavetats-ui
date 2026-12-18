@@ -14,6 +14,10 @@ projects remain governed by their own license terms.
   The overlay port installs the upstream `LICENSE` and `EXCEPTIONS` notices.
 - [nlohmann/json](https://github.com/nlohmann/json) — MIT License.
 - [DirectXTex](https://github.com/microsoft/DirectXTex) — MIT License.
+- [keybind-inspector-skse (`keybind-core`)](https://github.com/momoyuki/keybind-inspector-skse),
+  commit `a68e4ee9165b57008b9a0b0c3dc3460981c7b191` — GPL-3.0-or-later. Provides
+  key normalization, passive config scanning, conflict analysis, and free-key
+  discovery.
 
 The exact dependency revisions used for a build are selected by
 `vcpkg-configuration.json` and recorded in the generated vcpkg installation
