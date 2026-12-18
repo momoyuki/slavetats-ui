@@ -128,6 +128,7 @@ set(headers
     src/native/FlickLauncher.h
     src/native/OfficialFlickPort.h
     src/native/OfficialMenuFrameworkAdapter.h
+    src/native/LauncherHotkeyPresentation.h
     src/native/NativeCatalogBrowserModel.h
     src/native/NativeSlotWorkflowModel.h
     src/native/NativeSlotWorkflowRuntime.h
@@ -195,6 +196,7 @@ set(sources
     src/native/FlickLauncher.cpp
     src/native/OfficialFlickPort.cpp
     src/native/OfficialMenuFrameworkAdapter.cpp
+    src/native/LauncherHotkeyPresentation.cpp
     src/native/NativeCatalogBrowserModel.cpp
     src/native/NativeSlotWorkflowModel.cpp
     src/native/NearbyActorProvider.cpp
@@ -552,6 +554,8 @@ if(BUILD_TESTING)
         src/textures/TextureResolver.cpp
         src/runtime/LanguageSetting.cpp
         src/native/OfficialMenuFrameworkAdapter.cpp
+        src/native/LauncherHotkeyPresentation.cpp
+        src/integrations/KeybindConflictBridge.cpp
         src/native/CatalogPreviewModel.cpp
         src/runtime/HotkeyBinding.cpp
         src/runtime/ThumbnailBackgroundSetting.cpp
@@ -580,11 +584,23 @@ if(BUILD_TESTING)
         SLAVETATSUI_GIT_REVISION="${SLAVETATSUI_GIT_REVISION}"
         SLAVETATSUI_TRANSLATIONS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/resources/translations"
     )
-    target_link_libraries(OfficialMenuFrameworkAdapterTests PRIVATE CommonLibSSE::CommonLibSSE nlohmann_json::nlohmann_json SlaveTatsUILocalization RecordingMenuFramework)
+    target_link_libraries(OfficialMenuFrameworkAdapterTests PRIVATE CommonLibSSE::CommonLibSSE nlohmann_json::nlohmann_json SlaveTatsUILocalization RecordingMenuFramework KeybindInspector::Core)
     if(MSVC)
         target_compile_options(OfficialMenuFrameworkAdapterTests PRIVATE /utf-8)
     endif()
     add_test(NAME OfficialMenuFrameworkAdapterTests COMMAND OfficialMenuFrameworkAdapterTests)
+
+    add_executable(LauncherHotkeyPresentationTests
+        tests/native/LauncherHotkeyPresentationTests.cpp
+        src/native/LauncherHotkeyPresentation.cpp
+        src/integrations/KeybindConflictBridge.cpp
+    )
+    target_include_directories(LauncherHotkeyPresentationTests PRIVATE src include)
+    target_link_libraries(LauncherHotkeyPresentationTests PRIVATE KeybindInspector::Core)
+    if(MSVC)
+        target_compile_options(LauncherHotkeyPresentationTests PRIVATE /utf-8)
+    endif()
+    add_test(NAME LauncherHotkeyPresentationTests COMMAND LauncherHotkeyPresentationTests)
 
     add_executable(SlaveTatsUICoreTests
         src/core/SlaveTatsService.cpp

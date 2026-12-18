@@ -320,3 +320,48 @@ Presets	프리셋
 Reactive	반응형
 Reactive (On)	반응형 (켬)
 Arousal / hour	흥분도 / 시간
+General & Hotkey	일반 및 단축키
+Display & Camera	화면 및 카메라
+Thumbnails & Cache	썸네일 및 캐시
+Tools & Status	도구 및 상태
+Current Hotkey: {}	현재 단축키: {}
+Press any key... (Esc: Cancel, Del: Clear)	아무 키나 누르세요... (Esc: 취소, Del: 해제)
+Bind Key	키 지정
+Browse Free Keys...	빈 키 찾아보기...
+Overlap: {}	중복: {}
+Scanned bindings: {}	스캔된 바인딩: {}
+Rescan	다시 스캔
+Initial Camera Framing	초기 카메라 구도
+Keybind Scanner	키바인드 스캐너
+Tattoo Pack Verification	타투 팩 검증
+Select Hotkey	단축키 선택
+Highlight Free Only	빈 키만 강조
+Free	사용 가능
+Caution	주의
+Mod Used	모드 사용 중
+Vanilla / Conflict	바닐라 / 충돌
+Current	현재 키
+Recommended free keys:	추천 빈 키:
+Hotkey Conflict Detected	단축키 충돌 감지됨
+Selected key: {}	선택한 키: {}
+Warning: This key is a reserved Skyrim or system control key.	경고: 이 키는 Skyrim 또는 시스템 예약 제어 키입니다.
+This key already overlaps one or more detected bindings:	이 키는 감지된 바인딩과 겹칩니다:
+Pick a Free Key	빈 키 고르기
+Use Anyway	그래도 사용
+Tier 2: KeybindInspector Live	Tier 2: KeybindInspector 실시간 연동
+Tier 1: Embedded Passive	Tier 1: 내장 수동 스캔
+Scanner initializing	스캐너 초기화 중
+Scanning installed mod keybinds...	설치된 모드 키바인드 스캔 중...
+Keybind scan failed.	키바인드 스캔에 실패했습니다.
+No hotkey assigned. Use Bind Key or Browse Free Keys.	단축키가 설정되지 않았습니다. '키 지정' 또는 '빈 키 찾아보기...'를 사용하세요.
+Critical conflict detected	심각한 충돌이 감지되었습니다
+Hotkey overlaps another binding	단축키가 다른 바인딩과 겹칩니다
+Possible menu or heuristic overlap	메뉴 전용 또는 충돌 가능성 있음
+No conflicts detected	충돌이 감지되지 않았습니다
+System or modifier key (not bindable)	시스템 키 또는 보조 키 (지정 불가)
+Your current hotkey	현재 단축키
+Free key	사용 가능한 키
+Menu-only or possible overlap	메뉴 전용 또는 충돌 가능성 있음
+Used by another mod	다른 모드에서 사용 중
+Vanilla control or conflict detected	바닐라 조작 또는 충돌 감지됨
+... and %zu more	... 외 %zu개 더 있음

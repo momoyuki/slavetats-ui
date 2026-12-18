@@ -34,7 +34,12 @@ namespace stui::reactive {
 class ReactiveTattooCoordinator;
 }
 
+namespace stui::integrations {
+class KeybindConflictBridge;
+}
+
 namespace stui::native {
+class HotkeyCaptureSession;
 
 [[nodiscard]] std::string fitCatalogCardName(
     std::string_view name, float width,
@@ -666,7 +671,9 @@ public:
         runtime::ThumbnailTierSetting* thumbnailTier = nullptr,
         runtime::LivePreviewSetting* livePreview = nullptr,
         NativeSlotWorkflowRuntime* slotRuntime = nullptr,
-        NativeAssetAuditRuntime* assetAudit = nullptr);
+        NativeAssetAuditRuntime* assetAudit = nullptr,
+        integrations::KeybindConflictBridge* keybindBridge = nullptr,
+        HotkeyCaptureSession* hotkeyCaptureSession = nullptr);
     static void renderFoundation(
         NativeSlotWorkflowModel& workflow,
         NativeSlotWorkflowRuntime& slotRuntime,
